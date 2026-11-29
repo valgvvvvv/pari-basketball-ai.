@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def card(target='quarter', line=44.5, period=2, identity='f1', direction='ТМ'):
     return {'forecast_id': identity, 'event': '42', 'teams': 'А — Б', 'experimental': True,
             'origin': {'id': '42', 'team1': 'А', 'team2': 'Б', 'period_count': 4},
-            'signal': {'target': target, 'period': period, 'elapsedSeconds': 300, 'periodLengthSeconds': 600, 'line': line, 'direction': direction}}
+            'signal': {'target': target, 'period': period, 'elapsedSeconds': 300, 'periodLengthSeconds': 600, 'line': line, 'direction': direction, 'marketReady': True}}
 
 
 def event(period=3):
