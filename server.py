@@ -3519,7 +3519,8 @@ async def _refresh_live_enrichment_background(events_snapshot):
                     if str(row.get("source") or "") not in ("PARI", "PARI-PBP", "PARI-derived", "derived")
                 ]),
                 "statistics_source_diagnostics": copy.deepcopy(event["statistics_source_diagnostics"]),
-                "diagnostics": copy.deepcopy(diagnostics),
+                # Shared provider diagnostics are kept once in _LIVE_ENRICHMENT_LAST_STATUS;
+                # duplicating the full object for every event caused avoidable RSS growth.
             }
         _LIVE_ENRICHMENT_LAST_STATUS = {
             "status": diagnostics.get("status", "completed"),
