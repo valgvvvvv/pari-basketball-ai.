@@ -46,7 +46,9 @@ def emit_diagnostic(event, payload, *, level=None):
         _LAST_DIAGNOSTIC[event] = now
     if not verbose:
         keys = ("ok", "connected", "host", "total_events", "basketball_events", "checked_at", "checked_at_utc",
-                "events", "saved", "error", "diagnostic_version", "candidate_count", "items")
+                "events", "saved", "error", "diagnostic_version", "candidate_count", "items",
+                "enabled", "notification_mode", "experimental_enabled", "state_persistent",
+                "daily_report_timezone", "daily_report_hour")
         compact = {k: payload[k] for k in keys if k in payload and payload[k] is not None and not isinstance(payload[k], (list, dict))}
         if isinstance(payload.get("events"), list):
             compact["events"] = len(payload["events"])
