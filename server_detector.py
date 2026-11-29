@@ -23,7 +23,7 @@ function serverPriorityCards(data){
   const halves=info?.periods===2&&info.seconds===1200;
   const valid=info&&[2,4].includes(info.periods)&&Number.isInteger(period)&&period>=1&&period<=info.periods&&
     Number.isFinite(elapsed)&&elapsed>=0&&elapsed<info.seconds;
-  const matchWindow=valid&&period===info.periods&&elapsed>=(halves?720:120);
+  const matchWindow=valid&&info.periods===4&&period===4&&elapsed>=120;
   // Exact eligibility windows from evaluateSignals: avoid 100,000 match draws
   // for an event that cannot be considered by the server detector anyway.
   // Retain the period estimator at the final match horizon for sensitivity.
