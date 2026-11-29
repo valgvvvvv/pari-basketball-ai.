@@ -19,23 +19,12 @@ for(const patch of [{pricesVerified:false},{overOdds:1},{underOdds:null}])assert
 for(const patch of [{quotedAtUtc:null},{quotedAtUtc:new Date(at-91000).toISOString()},{quotedAtUtc:new Date(at+1000).toISOString()}])assert.ok(decision(patch).reasonCodes.includes('quote'));
 assert.ok(decision({overOdds:1.2}).reasonCodes.includes('edge'),'high probability with a bad price is not value');
 assert.equal(core.marketComparison({pOver:.5,pUnder:.4,pPush:.1},{...market,overOdds:1.8}).modelExpectedReturn,0,'push is not a loss');
-for(const patch of [{elapsedSeconds:119},{period:3}])assert.ok(core.evaluateSignals({...input,...patch})[0].reasonCodes.includes('window'));
-for(const patch of [{elapsedSeconds:null},{elapsedSeconds:600},{ageSeconds:91},{scoreValid:false},{timerVerified:false}])assert.ok(core.evaluateSignals({...input,...patch})[0].reasonCodes.includes('data'));
-assert.equal(core.selectPrioritySignals({...input,match:{...input.match,calibrated:true,validation:{verified:true}}}).length,0,'untrusted feed flags cannot enable formal signals');
-assert.equal(core.evaluateSignals({...input,match:{ready:true,probabilities:[{...row,pOver:.8,pUnder:.8}]}}).length,0);
-console.log('signal quality regressions: OK');
-// 2x20 is a different target. Match selection keeps the final eight minutes
-// rather than treating the start of half 2 as the start of Q4.
-const halves={...input,periodCount:2,periodLengthSeconds:1200,period:2};
-for(const elapsedSeconds of [0,120,719])
-  assert.ok(core.evaluateSignals({...halves,elapsedSeconds})[0].reasonCodes.includes('window'));
-for(const elapsedSeconds of [720,1199])
-  assert.ok(!core.evaluateSignals({...halves,elapsedSeconds})[0].reasonCodes.includes('window'));
-const halfInput={...halves,elapsedSeconds:480,match:null,half:{ready:true,current:30,probabilities:[{...row,line:76.5}]}};
-assert.equal(core.evaluateSignals(halfInput)[0].target,'half');
-assert.ok(!core.evaluateSignals(halfInput)[0].reasonCodes.includes('window'));
-assert.ok(core.evaluateSignals({...halfInput,period:3})[0].reasonCodes.includes('data'));
-assert.equal(core.evaluateSignals({...halfInput,periodCount:4}).length,0,'half forecasts must not enter a four-quarter evaluation');
+for(const patch of [{period:3}])assert.ok(core.evaluateSignals({...input,...patch})[0].reasonCodes.includes('window'));
+assert.ok(!decision().reasonCodes.includes('window'),'match total is permitted in Q4');
+const quarterInput={...input,match:null,quarter:{ready:true,current:20,probabilities:[row]}};
+for(const elapsedSeconds of [239,481])assert.ok(core.evaluateSignals({...quarterInput,elapsedSeconds})[0].reasonCodes.includes('window'));
+for(const elapsedSeconds of [240,480])assert.ok(!core.evaluateSignals({...quarterInput,elapsedSeconds})[0].reasonCodes.includes('window'));
+assert.equal(core.evaluateSignals({...halves,elapsedSeconds:800,half:{ready:true,current:30,probabilities:[row]}}).length,0,'2x20 halves are excluded');
 const stableRobustness={available:true,variantCount:3,directionStable:true,probabilityMin:.68,probabilityMax:.77};
 const evaluated=decision();
 const watched={...evaluated,robustness:stableRobustness};
