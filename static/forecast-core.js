@@ -331,7 +331,7 @@
         if(probability<.65)reasons.push("threshold");
         if(comparison&&comparison.modelExpectedReturn<=0)reasons.push("edge");
         const critical=reasons.some(r=>!["calibration","validation","threshold","edge"].includes(r));
-        result.push({target,period,line:Number(x.line),direction:x.pOver>=x.pUnder?"ТБ":"ТМ",probability,
+        result.push({target,period,elapsedSeconds:input.elapsedSeconds,periodLengthSeconds:input.periodLengthSeconds,line:Number(x.line),direction:x.pOver>=x.pUnder?"ТБ":"ТМ",probability,
           pOver:x.pOver,pUnder:x.pUnder,pPush:x.pPush||0,push:x.pPush||0,robustness:x.robustness||null,
           status:critical?"shadow":"research",priority:false,calibrated:false,modelVersion:MODEL_VERSION,
           calculationAvailable:!badData&&modelInputsReady,calculationModel:f.model||'score_clock',
