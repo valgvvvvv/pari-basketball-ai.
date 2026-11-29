@@ -113,7 +113,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         server_signals.RESULT_LOCK = asyncio.Lock()
         self.audit = patch.object(server_signals, 'audit_delivery'); self.audit.start()
         self.card = {'event': 'x', 'forecast_id': 'saved-test-forecast', 'teams': 'Home — Away', 'label': 'Матч · ТМ 190.5',
-                     'origin': {'period_count': 4}, 'signal': {'target': 'match', 'period': 4, 'line': 190.5, 'direction': 'ТМ'},
+                     'origin': {'period_count': 4}, 'signal': {'target': 'match', 'period': 4, 'elapsedSeconds': 300, 'periodLengthSeconds': 600, 'line': 190.5, 'direction': 'ТМ'},
                      'expires': (time.time()+90)*1000, 'context': 'Test'}
 
     async def asyncTearDown(self):
