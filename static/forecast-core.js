@@ -295,7 +295,7 @@
        !Number.isFinite(input.periodLengthSeconds)||input.periodLengthSeconds<300||
        !Number.isFinite(input.elapsedSeconds)||input.elapsedSeconds<0||input.elapsedSeconds>=input.periodLengthSeconds;
     const result=[];
-    for(const target of [isHalves?"half":"quarter","match"]){
+    for(const target of ["quarter","match"]){
       const f=input[target];
       if(!f?.ready)continue;
       for(const x of f.probabilities||[]){
@@ -303,9 +303,7 @@
         if(badData)reasons.push("data");
         const modelInputsReady=f.requiredStatisticsReady!==false;
         if(!modelInputsReady)reasons.push('data');
-        // Preserve the final-eight-minutes match horizon in a 2x20 game.
-        // Half watchlists use 8-16 minutes; this is a research policy, not a
-        // transfer of validated quarter performance to halves.
+        // Match totals are eligible only in Q4; quarter totals use elapsed 4:00–8:00.
         if(target==="match"?(period!==4):
            (input.elapsedSeconds<240||input.elapsedSeconds>480))reasons.push("window");
         if(f.preliminary)reasons.push("preliminary");
