@@ -287,11 +287,12 @@
   }
   function evaluateSignals(input){
     const age=Number(input.ageSeconds),period=Number(input.period);
-    const periodCount=Number(input.periodCount??4),isHalves=periodCount===2&&input.periodLengthSeconds===1200;
+    const periodCount=Number(input.periodCount??4);
+    // Telegram policy: quarter totals only in 4x10 competitions; no 2x20 half markets.
     const badData=input.ageSeconds==null||!Number.isFinite(age)||age<0||age>90||
        input.timerVerified!==true||input.scoreValid!==true||input.clockValid!==true||
-       ![2,4].includes(periodCount)||period<1||period>periodCount||!Number.isInteger(period)||
-       (periodCount===2&&!isHalves)||!Number.isFinite(input.periodLengthSeconds)||
+       periodCount!==4||period<1||period>4||!Number.isInteger(period)||
+       !Number.isFinite(input.periodLengthSeconds)||input.periodLengthSeconds<300||
        !Number.isFinite(input.elapsedSeconds)||input.elapsedSeconds<0||input.elapsedSeconds>=input.periodLengthSeconds;
     const result=[];
     for(const target of [isHalves?"half":"quarter","match"]){
@@ -305,8 +306,8 @@
         // Preserve the final-eight-minutes match horizon in a 2x20 game.
         // Half watchlists use 8-16 minutes; this is a research policy, not a
         // transfer of validated quarter performance to halves.
-        if(target==="match"?(period!==periodCount||input.elapsedSeconds<(isHalves?720:120)):
-           (input.elapsedSeconds<(isHalves?480:240)||input.elapsedSeconds>(isHalves?960:480)))reasons.push("window");
+        if(target==="match"?(period!==4):
+           (input.elapsedSeconds<240||input.elapsedSeconds>480))reasons.push("window");
         if(f.preliminary)reasons.push("preliminary");
         if(input.statisticsReady!==true)reasons.push("context");
         if(input.regime?.candidate)reasons.push("regime");
