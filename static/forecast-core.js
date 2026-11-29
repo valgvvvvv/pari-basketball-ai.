@@ -387,7 +387,7 @@
     for(const r of ranks){
       const before=old.items[r.id];let item=before?{...before}:{tier:r.tier,formatOrder:r.formatOrder??0,pendingTier:null,since:nowMs};
       item.formatOrder=r.formatOrder??0;
-      if(r.tier>item.tier)item={tier:r.tier,pendingTier:null,since:nowMs};
+      if(r.tier>item.tier)item={tier:r.tier,formatOrder:r.formatOrder??0,pendingTier:null,since:nowMs};
       else if(r.tier<item.tier){
         if(item.pendingTier!==r.tier){item.pendingTier=r.tier;item.since=nowMs;}
         else if(nowMs-item.since>=20000)item={tier:r.tier,pendingTier:null,since:nowMs};
