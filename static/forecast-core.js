@@ -342,7 +342,8 @@
     return result.sort((a,b)=>b.probability-a.probability||(a.target<b.target?-1:a.target>b.target?1:0)||a.line-b.line);
   }
   function rankLiveMatch(input){
-    const id=String(input.eventId??''),fallback=label=>({id,tier:2,probability:null,label,calibrated:false,priority:false});
+    const id=String(input.eventId??''),formatOrder=input.periodCount===2&&input.periodLengthSeconds===1200?1:0,
+      fallback=label=>({id,formatOrder,tier:2,probability:null,label,calibrated:false,priority:false});
     const left=input.remainingSeconds,length=input.periodLengthSeconds,period=input.period,count=input.periodCount;
     if(input.paused===true||left===length)return fallback('Пауза / начало периода');
     if(!Number.isFinite(input.ageSeconds)||input.ageSeconds<0||input.ageSeconds>90||input.timerVerified!==true||input.scoreValid!==true||
@@ -375,16 +376,17 @@
       candidates.push({target,line:m.line,probability:Math.max(x.pOver,x.pUnder),direction:x.pOver>=x.pUnder?'ТБ':'ТМ',source:x.source||'primary'});
     }
     candidates.sort((a,b)=>b.probability-a.probability||(a.target<b.target?-1:a.target>b.target?1:0));
-    if(!candidates.length)return {id,tier:1,probability:null,label:'Линия открыта · нет сопоставимой оценки',calibrated:false,priority:false};
+    if(!candidates.length)return {id,formatOrder,tier:1,probability:null,label:'Линия открыта · нет сопоставимой оценки',calibrated:false,priority:false};
     const best=candidates[0],target={match:'Матч',quarter:'Четверть',half:'Тайм'}[best.target];
-    return {id,tier:0,...best,label:target+' · '+best.direction+' '+best.line+' · оценка '+(best.probability*100).toFixed(1)+'%',calibrated:false,priority:false};
+    return {id,formatOrder,tier:0,...best,label:target+' · '+best.direction+' '+best.line+' · оценка '+(best.probability*100).toFixed(1)+'%',calibrated:false,priority:false};
   }
-  function compareLiveMatches(a,b){return a.tier-b.tier||((b.probability??-1)-(a.probability??-1))||(a.id<b.id?-1:a.id>b.id?1:0);}
+  function compareLiveMatches(a,b){return (a.formatOrder??0)-(b.formatOrder??0)||a.tier-b.tier||((b.probability??-1)-(a.probability??-1))||(a.id<b.id?-1:a.id>b.id?1:0);}
   function stableLiveQueue(ranks,previous,nowMs){
     const old=previous||{ids:[],items:{},lastReorderAt:0},items={},byId=new Map(ranks.map(r=>[r.id,r]));
     const fresh=ranks.filter(r=>!old.items[r.id]).sort(compareLiveMatches).map(r=>r.id);
     for(const r of ranks){
-      const before=old.items[r.id];let item=before?{...before}:{tier:r.tier,pendingTier:null,since:nowMs};
+      const before=old.items[r.id];let item=before?{...before}:{tier:r.tier,formatOrder:r.formatOrder??0,pendingTier:null,since:nowMs};
+      item.formatOrder=r.formatOrder??0;
       if(r.tier>item.tier)item={tier:r.tier,pendingTier:null,since:nowMs};
       else if(r.tier<item.tier){
         if(item.pendingTier!==r.tier){item.pendingTier=r.tier;item.since=nowMs;}
@@ -394,14 +396,14 @@
     }
     let ids=old.ids.filter(id=>byId.has(id)).concat(fresh);
     const position=new Map(ids.map((id,i)=>[id,i]));
-    ids.sort((a,b)=>items[a].tier-items[b].tier||position.get(a)-position.get(b));
+    ids.sort((a,b)=>(items[a].formatOrder??0)-(items[b].formatOrder??0)||items[a].tier-items[b].tier||position.get(a)-position.get(b));
     const due=!old.ids.length||nowMs-old.lastReorderAt>=45000;
     if(due||fresh.length){
       // Stable insertion: small probability changes preserve previous order.
       for(let i=1;i<ids.length;i++){
         if(!due&&!fresh.includes(ids[i]))continue;
         let j=i;
-        while(j>0&&items[ids[j]].tier===items[ids[j-1]].tier&&
+        while(j>0&&(items[ids[j]].formatOrder??0)===(items[ids[j-1]].formatOrder??0)&&items[ids[j]].tier===items[ids[j-1]].tier&&
           (byId.get(ids[j]).probability??-1)-(byId.get(ids[j-1]).probability??-1)>=.05){
           [ids[j-1],ids[j]]=[ids[j],ids[j-1]];j--;
         }
@@ -422,7 +424,7 @@
   }
   // Watchlist only. Never feeds selectPrioritySignals or Telegram delivery.
   function selectResearchCandidates(evaluations){
-    const eligible=(evaluations||[]).filter(x=>!x.reasonCodes.some(r=>["data","window","preliminary","probabilities","suspended"].includes(r)));
+    const eligible=(evaluations||[]).filter(x=>!x.reasonCodes.some(r=>["data","window","preliminary","probabilities","suspended","rules","overtime","prices","quote","context","regime","edge"].includes(r)));
     const selected=[];
     for(const target of ["match","quarter","half"]){
       const rows=eligible.filter(x=>x.target===target).sort((a,b)=>a.line-b.line);
@@ -434,7 +436,7 @@
       if(row.comparison&&row.comparison.modelExpectedReturn<=0)continue;
       if(row.comparison&&r.probabilityMin*row.comparison.odds-1<=0)continue;
       selected.push({...row,watchlist:true,priority:false,calibrated:false,
-        rankingProbability:r.probabilityMin,marketReady:!row.reasonCodes.some(x=>["rules","overtime","prices","quote","suspended"].includes(x))});
+        rankingProbability:r.probabilityMin,marketReady:!row.reasonCodes.some(x=>["rules","overtime","prices","quote","suspended","context","regime","edge"].includes(x))});
     }
     return selected.sort((a,b)=>b.rankingProbability-a.rankingProbability);
   }
