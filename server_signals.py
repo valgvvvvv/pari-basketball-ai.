@@ -68,7 +68,7 @@ def notification_policy_allows(card):
     period = signal.get('period')
     origin = card.get('origin') or {}
     period_count = origin.get('period_count')
-    if period_count is not None and period_count != 4:
+    if period_count != 4:
         return False
     if target == 'quarter':
         return isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4
@@ -90,7 +90,7 @@ def experimental_cards(result):
         signal = card.get('signal', {})
         robust = signal.get('robustness') or {}
         probability = robust.get('probabilityMin')
-        if (not notification_policy_allows(card) or
+        if (not notification_policy_allows(card) or signal.get('marketReady') is not True or
                 signal.get('watchlist') is not True or
                 robust.get('available') is not True or robust.get('directionStable') is not True or
                 isinstance(probability, bool) or not isinstance(probability, (int, float)) or
