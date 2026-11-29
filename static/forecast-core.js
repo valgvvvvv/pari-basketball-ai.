@@ -291,11 +291,11 @@
     // Telegram policy: quarter totals only in 4x10 competitions; no 2x20 half markets.
     const badData=input.ageSeconds==null||!Number.isFinite(age)||age<0||age>90||
        input.timerVerified!==true||input.scoreValid!==true||input.clockValid!==true||
-       periodCount!==4||period<1||period>4||!Number.isInteger(period)||
+       ![2,4].includes(periodCount)||period<1||period>periodCount||!Number.isInteger(period)||
        !Number.isFinite(input.periodLengthSeconds)||input.periodLengthSeconds<300||
        !Number.isFinite(input.elapsedSeconds)||input.elapsedSeconds<0||input.elapsedSeconds>=input.periodLengthSeconds;
     const result=[];
-    for(const target of ["quarter","match"]){
+    for(const target of [periodCount===2?"half":"quarter","match"]){
       const f=input[target];
       if(!f?.ready)continue;
       for(const x of f.probabilities||[]){
@@ -304,8 +304,9 @@
         const modelInputsReady=f.requiredStatisticsReady!==false;
         if(!modelInputsReady)reasons.push('data');
         // Match totals are eligible only in Q4; quarter totals use elapsed 4:00–8:00.
-        if(target==="match"?(period!==4):
-           (input.elapsedSeconds<240||input.elapsedSeconds>480))reasons.push("window");
+        if(target==="match"?(periodCount!==4||period!==4):
+           (target==="half"?(input.elapsedSeconds<480||input.elapsedSeconds>960):
+             (input.elapsedSeconds<240||input.elapsedSeconds>480)))reasons.push("window");
         if(f.preliminary)reasons.push("preliminary");
         if(input.statisticsReady!==true)reasons.push("context");
         if(input.regime?.candidate)reasons.push("regime");
