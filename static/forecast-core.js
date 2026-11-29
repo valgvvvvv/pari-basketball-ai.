@@ -424,7 +424,7 @@
   }
   // Watchlist only. Never feeds selectPrioritySignals or Telegram delivery.
   function selectResearchCandidates(evaluations){
-    const eligible=(evaluations||[]).filter(x=>!x.reasonCodes.some(r=>["data","window","preliminary","probabilities","suspended","rules","overtime","prices","quote","context","regime","edge"].includes(r)));
+    const eligible=(evaluations||[]).filter(x=>!x.reasonCodes.some(r=>["data","window","preliminary","probabilities","suspended"].includes(r)));
     const selected=[];
     for(const target of ["match","quarter","half"]){
       const rows=eligible.filter(x=>x.target===target).sort((a,b)=>a.line-b.line);
