@@ -24,7 +24,7 @@ assert.ok(!decision().reasonCodes.includes('window'),'match total is permitted i
 const quarterInput={...input,match:null,quarter:{ready:true,current:20,probabilities:[row]}};
 for(const elapsedSeconds of [239,481])assert.ok(core.evaluateSignals({...quarterInput,elapsedSeconds})[0].reasonCodes.includes('window'));
 for(const elapsedSeconds of [240,480])assert.ok(!core.evaluateSignals({...quarterInput,elapsedSeconds})[0].reasonCodes.includes('window'));
-assert.equal(core.evaluateSignals({...halves,elapsedSeconds:800,half:{ready:true,current:30,probabilities:[row]}})[0].target,'half','half model remains available for analysis; Telegram policy blocks delivery');
+assert.equal(core.evaluateSignals({...input,periodCount:2,periodLengthSeconds:1200,period:2,elapsedSeconds:800,match:null,half:{ready:true,current:30,probabilities:[row]}})[0].target,'half','half model remains available for analysis; Telegram policy blocks delivery');
 const stableRobustness={available:true,variantCount:3,directionStable:true,probabilityMin:.68,probabilityMax:.77};
 const evaluated=decision();
 const watched={...evaluated,robustness:stableRobustness};
