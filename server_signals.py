@@ -61,6 +61,22 @@ def notification_mode():
     return 'experimental' if experimental_enabled() else 'confirmed_only'
 
 
+def notification_policy_allows(card):
+    """Hard server-side market/time policy shared by selection and delivery."""
+    signal = card.get('signal') or {}
+    target = signal.get('target')
+    period = signal.get('period')
+    origin = card.get('origin') or {}
+    period_count = origin.get('period_count')
+    if period_count is not None and period_count != 4:
+        return False
+    if target == 'quarter':
+        return isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4
+    if target == 'match':
+        return period == 4
+    return False
+
+
 def experimental_cards(result):
     """Opted-in research watchlist, without promoting it to validated priority."""
     if not experimental_enabled():
@@ -74,7 +90,8 @@ def experimental_cards(result):
         signal = card.get('signal', {})
         robust = signal.get('robustness') or {}
         probability = robust.get('probabilityMin')
-        if (signal.get('watchlist') is not True or
+        if (not notification_policy_allows(card) or
+                signal.get('watchlist') is not True or
                 robust.get('available') is not True or robust.get('directionStable') is not True or
                 isinstance(probability, bool) or not isinstance(probability, (int, float)) or
                 not math.isfinite(probability) or not .65 <= probability <= 1 or
@@ -202,6 +219,8 @@ async def deliver(cards, current_only=False):
             failures = []
             decisions = []
             for card in cards:
+                if not notification_policy_allows(card):
+                    continue
                 key = key_for(card)
                 decision = {'event': str(card['event']), 'target': card['signal']['target'],
                             'period': card['signal']['period'], 'line': card['signal']['line'],
