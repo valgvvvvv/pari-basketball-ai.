@@ -3453,8 +3453,8 @@ async def _refresh_live_enrichment_background(events_snapshot):
                 'team_history':copy.deepcopy(event.get('team_history')),
                 'pari_ssis_diagnostics':copy.deepcopy(event.get('pari_ssis_diagnostics')),
                 'espn_college_diagnostics':copy.deepcopy(event.get('espn_college_diagnostics')),
-                'statistics_source_diagnostics':{'source_status':'native_ready_external_pending'},
-                'diagnostics':copy.deepcopy(pending)}
+                'statistics_source_diagnostics':{'source_status':'native_ready_external_pending'}
+            }
         _LIVE_ENRICHMENT_LAST_STATUS=pending
         try:
             diagnostics = await _enrich_with_sofascore_live(events_snapshot)
