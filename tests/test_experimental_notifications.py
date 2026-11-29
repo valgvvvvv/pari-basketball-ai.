@@ -114,7 +114,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         detector=types.SimpleNamespace(calculate=Mock(return_value={"cards":[],"researchCandidates":[card()],
                       "errors":[],"evaluations":[{"event_id":"1","decision":card()["signal"]}],"model_source_sha256":"test","diagnostics":{}}))
         journal=types.SimpleNamespace(record=Mock(return_value=["immutable-id"]))
-        data={"checked_at_utc":"2026-11-23T08:00:00+00:00","events":[]}
+        data={"checked_at_utc":"2026-11-23T08:00:00+00:00","events":[{"id":"1","period_count":4}]}
         with patch.dict(sys.modules,{"server_detector":detector,"forecast_journal":journal}),patch.object(signals,"deliver",AsyncMock()) as deliver:
             await signals.process(data,{})
         self.assertEqual(data["priority_signals"],[])
