@@ -69,7 +69,7 @@ def experimental_cards(result):
     # Mirror the site's explicitly opted-in RESEARCH watchlist, whose selector
     # already applies these input/window gates. Market/model blockers remain in
     # the immutable signal and its warning; this never promotes betting readiness.
-    blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended', 'rules', 'overtime', 'prices', 'quote', 'context', 'regime', 'edge'}
+    blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended'}
     for card in result.get('researchCandidates', []):
         signal = card.get('signal', {})
         robust = signal.get('robustness') or {}
