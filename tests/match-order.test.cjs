@@ -51,3 +51,22 @@ assert.equal(state.items.b.tier,0,'only a continuously open market returns after
 state=core.stableLiveQueue([{id:'a',tier:0,probability:.6}],state,120000);
 assert.deepEqual(state.ids,['a']);assert.equal(state.items.b,undefined,'removed events leave the queue state');
 console.log('stable queue: probability hysteresis, cooldown, reopening debounce and removed IDs OK');
+
+// 2x20-minute games must remain below four-quarter games, even when their rank changes.
+const formatRanks=[
+ {id:'four-quarter',tier:2,probability:null,formatOrder:0},
+ {id:'two-halves',tier:0,probability:.99,formatOrder:1}
+];
+let formatState=core.stableLiveQueue(formatRanks,null,0);
+assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'format order overrides signal tier on first render');
+formatState=core.stableLiveQueue([
+ {id:'four-quarter',tier:0,probability:.65,formatOrder:0},
+ {id:'two-halves',tier:2,probability:null,formatOrder:1}
+],formatState,50000);
+assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'format order persists when the halves game demotes');
+assert.equal(formatState.items['two-halves'].formatOrder,1,'demotion must not erase the format-order key');
+formatState=core.stableLiveQueue([
+ {id:'four-quarter',tier:2,probability:null,formatOrder:0},
+ {id:'two-halves',tier:0,probability:.99,formatOrder:1}
+],formatState,100000);
+assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'halves game cannot jump to top when it reopens');
