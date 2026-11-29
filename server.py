@@ -5373,6 +5373,14 @@ def research_export(deliveries_only: bool = False):
 
 @app.on_event('startup')
 async def _start_signal_commands():
+    emit_diagnostic("SIGNAL_BOT_STARTUP", {
+        "enabled": server_signals.enabled(),
+        "notification_mode": server_signals.notification_mode(),
+        "experimental_enabled": server_signals.experimental_enabled(),
+        "state_persistent": False,
+        "daily_report_timezone": "Europe/Moscow",
+        "daily_report_hour": 23,
+    })
     asyncio.create_task(server_signals.commands_loop())
     asyncio.create_task(server_signals.delivery_loop())
     asyncio.create_task(server_signals.daily_report_loop())
