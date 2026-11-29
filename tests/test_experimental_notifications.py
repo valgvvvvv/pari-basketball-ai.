@@ -19,7 +19,7 @@ spec.loader.exec_module(signals)
 def card(event="1"):
     return {"event":event,"forecast_id":"saved-test-forecast-"+event,"teams":"Team A — Team B","context":"50:48 · Q3 · 04:00",
             "expires":time.time()*1000+60000,
-            "origin":{"period_count":4},"signal":{"target":"quarter","period":3,"line":44.5,"direction":"ТМ",
+            "origin":{"period_count":4},"signal":{"target":"quarter","period":3,"elapsedSeconds":360,"periodLengthSeconds":600,"line":44.5,"direction":"ТМ",
                       "probability":.72,"rankingProbability":.68,"marketReady":True,"watchlist":True,
                       "priority":False,"calibrated":False,"reasonCodes":["calibration","validation"],
                       "robustness":{"available":True,"directionStable":True,"probabilityMin":.68}}}
