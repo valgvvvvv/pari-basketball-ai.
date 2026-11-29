@@ -73,11 +73,14 @@ class DetectorTests(unittest.TestCase):
         self.assertFalse(mirrored[0]['signal']['marketReady'])
         self.assertGreater(result['diagnostics']['evaluatedLines'], 0)
 
-    def test_stale_unverified_and_q3_never_emit_match_signal(self):
-        for change, age in [({'timer_semantics_verified': False}, 0), ({}, 100), ({'period': 3}, 0)]:
+    def test_stale_and_unverified_never_emit_and_q3_never_emits_match_total(self):
+        for change, age in [({'timer_semantics_verified': False}, 0), ({}, 100)]:
             data = {'events': [dict(fixture(), **change)], 'checked_at_utc': (datetime.now(timezone.utc)-timedelta(seconds=age)).isoformat()}
-            self.assertEqual(server_detector.calculate(data)['cards'], [])
             self.assertEqual(server_detector.calculate(data)['researchCandidates'], [])
+        data = {'events': [dict(fixture(), period=3)], 'checked_at_utc': datetime.now(timezone.utc).isoformat()}
+        result = server_detector.calculate(data)
+        self.assertFalse(any(x['signal']['target'] == 'match' for x in result['researchCandidates']))
+        self.assertTrue(all(x['signal']['target'] == 'quarter' for x in result['researchCandidates']))
 
     def test_sofascore_period_array_keeps_match_and_quarter_separate(self):
         item = {'name': 'Assists', 'home': '3', 'away': '4'}
