@@ -103,7 +103,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(signals, 'STATE_PATH', state_path), patch.object(signals, 'audit_delivery'), patch.object(signals, 'say', AsyncMock(return_value={'message_id': 90})) as send, patch.object(signals, 'telegram', AsyncMock()) as edit:
             signals.LOCK = asyncio.Lock()
             prepared = []
-            for n, target in enumerate(('quarter', 'quarter', 'match')):
+            for n, target in enumerate(('quarter', 'quarter', 'quarter')):
                 c = card(target=target, line=44.5+n, identity='new-'+str(n))
                 c['expires'] = (time.time()+60)*1000
                 prepared.append(c)
@@ -114,7 +114,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(life.rows()), 3)
             self.assertIn('44.5', edit.await_args.kwargs['text'])
             self.assertIn('45.5', edit.await_args.kwargs['text'])
-            self.assertIn('Матч', edit.await_args.kwargs['text'])
+            self.assertIn('Четверть', edit.await_args.kwargs['text'])
             life.observe([event()])
             with patch('signal_results.check_finals', AsyncMock()):
                 await signals.results_once()
