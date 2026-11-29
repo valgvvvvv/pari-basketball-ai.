@@ -46,6 +46,22 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         for suffix in ('', '-wal', '-shm'):
             Path(str(self.lifecycle_path)+suffix).unlink(missing_ok=True)
 
+    def test_hard_delivery_policy_checks_format_target_and_exact_clock_window(self):
+        row=card()
+        for elapsed, allowed in [(239,False),(240,True),(480,True),(481,False)]:
+            row["signal"]["elapsedSeconds"]=elapsed
+            self.assertEqual(signals.notification_policy_allows(row),allowed,str(elapsed))
+        row=card(); row["signal"].update(target="half",period=1)
+        self.assertFalse(signals.notification_policy_allows(row))
+        row=card(); row["origin"]["period_count"]=2
+        self.assertFalse(signals.notification_policy_allows(row))
+        row=card(); row["signal"].update(target="match",period=3,elapsedSeconds=300)
+        self.assertFalse(signals.notification_policy_allows(row))
+        row=card(); row["signal"].update(target="match",period=4,elapsedSeconds=119)
+        self.assertFalse(signals.notification_policy_allows(row))
+        row=card(); row["signal"].update(target="match",period=4,elapsedSeconds=120)
+        self.assertTrue(signals.notification_policy_allows(row))
+
     def test_explicit_opt_in_and_label(self):
         row=card(); result={"researchCandidates":[row]}
         with patch.dict(os.environ,{"SIGNAL_EXPERIMENTAL_ENABLED":"0"}):
