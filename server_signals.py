@@ -70,10 +70,20 @@ def notification_policy_allows(card):
     period_count = origin.get('period_count')
     if period_count != 4:
         return False
+    elapsed = signal.get('elapsedSeconds')
+    length = signal.get('periodLengthSeconds')
+    if (isinstance(elapsed, bool) or not isinstance(elapsed, (int, float)) or
+            isinstance(length, bool) or not isinstance(length, (int, float)) or
+            not math.isfinite(elapsed) or not math.isfinite(length) or
+            elapsed < 0 or elapsed >= length):
+        return False
+    if card.get('experimental') and signal.get('marketReady') is not True:
+        return False
     if target == 'quarter':
-        return isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4
+        return (isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4
+                and 240 <= elapsed <= 480)
     if target == 'match':
-        return period == 4
+        return period == 4 and elapsed >= 120
     return False
 
 
