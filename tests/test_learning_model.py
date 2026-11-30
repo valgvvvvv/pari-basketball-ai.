@@ -89,6 +89,14 @@ class LearningTests(unittest.TestCase):
         _, s = service.state_from_event(e, 'match', datetime.now(timezone.utc).isoformat())
         self.assertEqual(s['statistics'], {'field_goals_attempted':78})
 
+    def test_release_asset_download_uses_github_api_endpoint(self):
+        url = 'https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/assets/12345'
+        self.assertEqual(service.release_asset_url({'url': url}), url)
+        with self.assertRaises(ValueError):
+            service.release_asset_url({'browser_download_url': 'https://github.com/valgvvvvv/pari-basketball-ai./releases/download/model.json'})
+        with self.assertRaises(ValueError):
+            service.release_asset_url({'url': 'https://api.github.com/repos/other/repo/releases/assets/12345'})
+
     def test_bootstrap_artifact_real_split_and_roundtrip(self):
         path = Path(__file__).resolve().parents[1]/'models'/'learning-model.json'
         a = lm.load(path)
