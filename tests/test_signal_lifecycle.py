@@ -132,7 +132,12 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('44.5', edit.await_args.kwargs['text'])
             self.assertIn('45.5', edit.await_args.kwargs['text'])
             self.assertIn('Четверть', edit.await_args.kwargs['text'])
-            life.observe([event()])
+            checked_at = life.now_ts() + 30 * 60
+            checked_event = event()
+            checked_event['feed_checked_at_utc'] = datetime.fromtimestamp(
+                checked_at, timezone.utc).isoformat()
+            with patch.object(life, 'now_ts', return_value=checked_at):
+                life.observe([checked_event])
             with patch('signal_results.check_finals', AsyncMock()):
                 await signals.results_once()
             self.assertEqual(edit.await_count, 3)
@@ -158,7 +163,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     def test_removed_footer_stays_removed_after_result_edit(self):
         original = '🔔 Сигнал\nРынок совместим; преимущество не проверено.\nИзменение линии — обновление наблюдения, а не новый вход.\n\nПредварительное направление. Вероятность и преимущество не подтверждены независимой проверкой.\nhttps://pari-basketball-ai.onrender.com/'
-        life.register(card(), 1, original)
+        life.register(card(), 1, original, life.now_ts() - 30 * 60 - 1)
         life.observe([event()])
         text = life.group_text(life.rows())
         self.assertIn('✅', text)
