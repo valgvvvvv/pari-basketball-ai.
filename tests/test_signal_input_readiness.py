@@ -60,13 +60,22 @@ class ReadinessTests(unittest.TestCase):
         self.assertLess(server.team_name_score('Сан-Жозе U20', 'AD Santo Andre U23 Women'), 0.75)
         from match_identity import match_context_rejection_reason
         pari={'team1':'Санту Андре U23 (ж)','team2':'Лэдиес U23 (ж)',
-              'league':'Brazil U23 Women','start_time':1795730400,
-              'period_count':4,'period_length_seconds':600}
+              'league':'Бразилия. Женщины. До 23 лет. Interclubs Championship',
+              'start_time':1795730400,'period_count':4,'period_length_seconds':600}
         ext={'home':'AD Santo Andre U23 Women','away':'Ladies U23 (W)',
-             'league':'EuroLeague Women','start_time':1795730400,
+             'league':'Brazil Championship U23(w)','start_time':1795730400,
              'period_count':4,'period_length_seconds':600}
-        self.assertIsNone(match_context_rejection_reason(pari,ext,team_confidence=1.0))
-        self.assertEqual(match_context_rejection_reason(pari,ext,team_confidence=0.81),'competition_mismatch')
+        self.assertIsNone(match_context_rejection_reason(
+            pari,ext,server.normalize_competition_text,server.repair_team_encoding,0.81))
+        ext['league']='EuroLeague Women'
+        self.assertEqual(match_context_rejection_reason(
+            pari,ext,server.normalize_competition_text,server.repair_team_encoding,0.81),'competition_mismatch')
+        pari2={'team1':'Франция','team2':'Швеция',
+               'league':'ЧМ 2027. Европа. Отборочный турнир','start_time':1795730400}
+        ext2={'home':'France','away':'Sweden',
+              'league':'FIBA Basketball World Cup European Qualifiers','start_time':1795730400}
+        self.assertIsNone(match_context_rejection_reason(
+            pari2,ext2,server.normalize_competition_text,server.repair_team_encoding,1.0))
         no_time = {**ext, 'start_time': None, 'score': [58, 27]}
         self.assertIsNone(match_context_rejection_reason(pari,no_time,team_confidence=1.0))
         self.assertEqual(match_context_rejection_reason(pari,no_time,team_confidence=0.81),'competition_mismatch')
