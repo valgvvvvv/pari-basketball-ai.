@@ -52,6 +52,22 @@ class ReadinessTests(unittest.TestCase):
     def test_mascot_alone_is_not_a_team_identity(self):
         self.assertNotIn('cougars',espn_college.aliases({'name':'Cougars','location':'Washington State'}))
 
+    def test_multilingual_team_aliases_and_strong_fixture_context_match(self):
+        self.assertEqual(server.team_name_score('Франция', 'France'), 1.0)
+        self.assertEqual(server.team_name_score('Швеция', 'Sweden'), 1.0)
+        self.assertEqual(server.team_name_score('Санту Андре U23 (ж)', 'AD Santo Andre U23 Women'), 1.0)
+        self.assertEqual(server.team_name_score('Лэдиес U23 (ж)', 'Ladies U23 (W)'), 1.0)
+        self.assertLess(server.team_name_score('Сан-Жозе U20', 'AD Santo Andre U23 Women'), 0.75)
+        from match_identity import match_context_rejection_reason
+        pari={'team1':'Санту Андре U23 (ж)','team2':'Лэдиес U23 (ж)',
+              'league':'Brazil U23 Women','start_time':1795730400,
+              'period_count':4,'period_length_seconds':600}
+        ext={'home':'AD Santo Andre U23 Women','away':'Ladies U23 (W)',
+             'league':'International Women','start_time':1795730400,
+             'period_count':4,'period_length_seconds':600}
+        self.assertIsNone(match_context_rejection_reason(pari,ext,team_confidence=1.0))
+        self.assertEqual(match_context_rejection_reason(pari,ext,team_confidence=0.81),'competition_mismatch')
+
     def test_live_enrichment_has_shared_team_encoding_repair_helper(self):
         mojibake = 'Тест'.encode('utf-8').decode('latin1')
         self.assertEqual(server.repair_team_encoding(mojibake), 'Тест')
