@@ -131,8 +131,10 @@ def experimental_cards(result):
 
 def calculation_direction_cards(result):
     """Central site calculation directions, clearly labeled as preliminary fallback."""
-    blocked = {'data', 'window', 'preliminary', 'probabilities', 'rules',
-               'overtime', 'prices', 'quote', 'suspended', 'edge'}
+    # Mirror the site's selectCalculatedDirections blockers. Threshold and edge
+    # are warnings shown in Telegram, not hidden selection gates for a calculation.
+    blocked = {'data', 'preliminary', 'probabilities', 'rules',
+               'overtime', 'prices', 'quote', 'suspended'}
     grouped = {}
     for row in result.get('evaluations', []):
         signal = row.get('decision') or {}
@@ -143,7 +145,7 @@ def calculation_direction_cards(result):
             continue
         probability = signal.get('probability')
         if (isinstance(probability, bool) or not isinstance(probability, (int, float)) or
-                not math.isfinite(probability) or not .65 <= probability <= 1):
+                not math.isfinite(probability) or not 0 <= probability <= 1):
             continue
         event = row.get('source_event_snapshot') or {}
         event_id = str(row.get('event_id') or event.get('id') or '')
@@ -212,7 +214,8 @@ def message_for(card):
         'quote': 'Свежесть котировки не подтверждена.',
         'context': 'Недостаточно подтверждённой игровой статистики.',
         'regime': 'Обнаружен нестандартный игровой режим.',
-        'edge': 'Преимущество относительно линии не подтверждено.',
+        'edge': 'Положительное преимущество относительно линии не подтверждено.',
+        'threshold': 'Оценка модели ниже порога 65%.',
     }
     unresolved = [reason_notes[key] for key in signal.get('reasonCodes', []) if key in reason_notes]
     market_note = ('\nРынок совместим; преимущество не проверено.' if signal.get('marketReady') else
@@ -222,8 +225,10 @@ def message_for(card):
     heading = ('🔔 Расчётное направление · предварительный ориентир\n' if card.get('calculation_only') else
                '🔄 Обновление · экспериментальный прогноз\n' if card.get('update') else
                '🔔 Сигнал · экспериментальный прогноз\n')
-    probability_note = ('Оценка модели: ' + format(signal['probability']*100, '.1f') +
-                        '%. Вероятность не калибрована.' if card.get('calculation_only') else '')
+    probability = signal.get('probability')
+    probability_note = ('Оценка модели: ' + format(probability*100, '.1f') +
+                        '%. Вероятность не калибрована.' if card.get('calculation_only') and
+                        isinstance(probability, (int, float)) and math.isfinite(probability) else '')
     stability_note = ('Сценарная устойчивость направления не подтверждена; это не уверенный сигнал.' if card.get('calculation_only') else
                       'Направление сохраняется в сценариях риска. Это не проверенная вероятность выигрыша.')
     return lifecycle.clean_text((heading + card['teams'] + '\n' + label +
