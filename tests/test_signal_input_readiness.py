@@ -69,6 +69,8 @@ class ReadinessTests(unittest.TestCase):
         payload={'eventId':'42','sport':'3','startTime':'1795730400',
                  'participants':[{'id':'10'},{'id':'20'}]}
         self.assertEqual(pari_ssis.participant_identity_reason(payload,event),'identity_confirmed')
+        self.assertEqual(pari_ssis.participant_identity_reason({},event),'empty_or_non_ok_api_response')
+        self.assertEqual(pari_ssis.participant_identity_reason({'sport':'3'},event),'response_event_id_missing')
         self.assertEqual(pari_ssis.participant_identity_reason({**payload,'startTime':'1795730401'},event),'start_time_mismatch')
         self.assertEqual(pari_ssis.participant_identity_reason({**payload,'participants':[{'id':'10'},{'id':'99'}]},event),'participant_ids_mismatch')
 
