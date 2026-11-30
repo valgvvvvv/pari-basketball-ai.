@@ -117,6 +117,41 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(server.PARI_COMPETITION_FORMATS['15100']['period_length_seconds'],600)
 
 
+class PARISSISHostFallbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_request_retries_known_hosts_and_accepts_only_ok_payload(self):
+        class Response:
+            def __init__(self, payload, status=200):
+                self.payload, self.status_code = payload, status
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise pari_ssis.httpx.HTTPStatusError('bad status', request=Mock(), response=Mock(status_code=self.status_code))
+            def json(self):
+                return self.payload
+
+        class FakeClient:
+            def __init__(self):
+                self.urls = []
+            async def get(self, url, **kwargs):
+                self.urls.append(url)
+                if 'line-vk01' in url:
+                    raise pari_ssis.httpx.ConnectTimeout('connect timeout')
+                if 'line-vk02' in url:
+                    return Response({'result':'ERROR','message':'not available'})
+                return Response({'result':'OK','response':{'eventId':'42'}})
+
+        client = FakeClient()
+        attempts = []
+        with patch.object(pari_ssis, 'BASES', (
+            'https://line-vk01-w.pb06e2-resources.ru/ssis/api/v1/',
+            'https://line-vk02-w.pb06e2-resources.ru/ssis/api/v1/',
+            'https://line-lb51-w.pb06e2-resources.com/ssis/api/v1/',
+        )):
+            payload = await pari_ssis.request_with_fallback(client, 'eventReview', {'eventId':'42'}, attempts)
+        self.assertEqual(payload['result'], 'OK')
+        self.assertEqual([x['state'] for x in attempts], ['http_error','api_error','ok'])
+        self.assertEqual(len(client.urls), 3)
+
+
 class ExternalLiveProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_sportscore_live_candidate_uses_shared_encoding_repair_helper(self):
         start = datetime.now(timezone.utc).timestamp()
