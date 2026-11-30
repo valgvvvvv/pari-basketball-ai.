@@ -93,6 +93,53 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card(); row["signal"]["robustness"]["directionStable"]=False
         self.assertEqual(signals.experimental_cards({"researchCandidates":[row]}),[])
 
+    def test_calculation_fallback_selects_one_central_direction_per_event(self):
+        rows=[]
+        for event, lines in [("A",[40.5,41.5,42.5]),("B",[45.5,46.5,47.5])]:
+            for line, probability in zip(lines,[.70,.73,.68]):
+                rows.append({
+                    "event_id":event,"captured_at_utc":"2026-11-30T07:00:00+00:00",
+                    "source_event_snapshot":{"id":event,"team1":"Home","team2":"Away","period_count":4},
+                    "prediction":{"score":[50,48],"clock":"04:00"},
+                    "decision":{"target":"quarter","period":3,"elapsedSeconds":360,
+                        "periodLengthSeconds":600,"line":line,"direction":"ТМ",
+                        "probability":probability,"calculationAvailable":True,
+                        "reasonCodes":["context","calibration","validation"]}})
+        selected=signals.calculation_direction_cards({"evaluations":rows})
+        self.assertEqual(len(selected),2)
+        self.assertEqual({(x["event"],x["signal"]["line"]) for x in selected},{("A",41.5),("B",46.5)})
+        for row in selected:
+            row["origin"]={"period_count":4}
+        fallback=signals.notification_cards({"researchCandidates":[],"calculationCandidates":selected})
+        self.assertEqual(len(fallback),2)
+        self.assertTrue(all(x["calculation_only"] for x in fallback))
+        self.assertIn("не калибрована",signals.message_for(fallback[0]))
+        self.assertIn("не уверенный сигнал",signals.message_for(fallback[0]))
+
+    async def test_process_queues_calculation_fallback_with_saved_forecast(self):
+        row={"event_id":"1","captured_at_utc":"2026-11-30T07:00:00+00:00",
+             "source_event_snapshot":{"id":"1","team1":"Team A","team2":"Team B","period_count":4},
+             "prediction":{"score":[50,48],"clock":"04:00"},
+             "decision":{"target":"quarter","period":3,"elapsedSeconds":360,
+                 "periodLengthSeconds":600,"line":44.5,"direction":"ТМ",
+                 "probability":.72,"calculationAvailable":True,
+                 "reasonCodes":["context","calibration","validation"]}}
+        detector=types.SimpleNamespace(calculate=Mock(return_value={
+            "cards":[],"researchCandidates":[],"errors":[],"evaluations":[row],
+            "model_source_sha256":"test","diagnostics":{}}))
+        journal=types.SimpleNamespace(record=Mock(return_value=["immutable-id"]))
+        data={"checked_at_utc":"2026-11-30T07:00:00+00:00",
+              "events":[{"id":"1","team1":"Team A","team2":"Team B","period_count":4}]}
+        with patch.dict(sys.modules,{"server_detector":detector,"forecast_journal":journal}),patch.object(signals,"deliver",AsyncMock()) as deliver:
+            await signals.process(data,{})
+        self.assertEqual(data["research_candidates"],[])
+        queued=list(signals.PENDING.values())
+        self.assertEqual(len(queued),1)
+        self.assertTrue(queued[0]["calculation_only"])
+        self.assertEqual(queued[0]["forecast_id"],"immutable-id")
+        self.assertTrue(signals.notification_policy_allows(queued[0]))
+        deliver.assert_not_awaited()
+
     async def test_delivery_deduplicates_but_retries_failures(self):
         await signals.deliver([])  # First-run baseline remains intact.
         row=signals.experimental_cards({"researchCandidates":[card()]})[0]
