@@ -354,12 +354,13 @@ async def deliver(cards, current_only=False):
             STATUS['delivery_failures'] = failures
             STATUS['delivery_decisions'] = decisions
             STATUS['delivery_policy_rejections'] = policy_rejections
-            emit_diagnostic("SIGNAL_BOT_DELIVERY", {
-                "decisions": len(decisions), "failures": len(failures),
-                "policy_rejections": policy_rejections, "sent_total": STATUS['sent'],
-                "states": {state: sum(1 for row in decisions if row.get('state') == state)
-                           for state in sorted({row.get('state', 'pending') for row in decisions})},
-            })
+            if decisions or failures or policy_rejections:
+                emit_diagnostic("SIGNAL_BOT_DELIVERY", {
+                    "decisions": len(decisions), "failures": len(failures),
+                    "policy_rejections": policy_rejections, "sent_total": STATUS['sent'],
+                    "states": {state: sum(1 for row in decisions if row.get('state') == state)
+                               for state in sorted({row.get('state', 'pending') for row in decisions})},
+                })
         finally:
             db.close()
 
