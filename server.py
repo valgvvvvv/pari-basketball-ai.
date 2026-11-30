@@ -3547,7 +3547,7 @@ async def _refresh_live_enrichment_background(events_snapshot):
                     missing_counts[metric] = missing_counts.get(metric, 0) + 1
             def rejection_counts(rows):
                 counts = {}
-                for row in rows if isinstance(rows, list) else []:
+                for row in (rows if isinstance(rows, list) else []):
                     reason = str(row.get("rejection_reason") or "accepted")
                     counts[reason] = counts.get(reason, 0) + 1
                 return counts
