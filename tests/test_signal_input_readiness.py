@@ -52,6 +52,12 @@ class ReadinessTests(unittest.TestCase):
     def test_mascot_alone_is_not_a_team_identity(self):
         self.assertNotIn('cougars',espn_college.aliases({'name':'Cougars','location':'Washington State'}))
 
+    def test_live_enrichment_has_shared_team_encoding_repair_helper(self):
+        mojibake = 'Тест'.encode('utf-8').decode('latin1')
+        self.assertEqual(server.repair_team_encoding(mojibake), 'Тест')
+        self.assertIs(server._enrich_with_sofascore_live.__globals__['repair_team_encoding'],
+                      server.repair_team_encoding)
+
     def test_match_context_rejection_reason_identifies_exact_mismatch(self):
         pari={'team1':'A','team2':'B','league':'NCAA Women','start_time':1795730400,
               'period_count':4,'period_length_seconds':600}
