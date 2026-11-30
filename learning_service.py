@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import learning_model as model
+from runtime_logging import emit_diagnostic
 
 ROOT = Path(__file__).resolve().parent
 ARTIFACT = None
@@ -247,6 +248,9 @@ async def refresh_loop():
             async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
                 response = await client.get('https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/tags/learning-models', headers={'Accept':'application/vnd.github+json'})
                 if response.status_code == 404:
+                    emit_diagnostic("LEARNING_MODEL_REFRESH", {
+                        "model_diagnostics": {"status": "no_release", "fallback_version": artifact().get("version")}
+                    })
                     await asyncio.sleep(3600)
                     continue
                 response.raise_for_status()
@@ -269,10 +273,38 @@ async def refresh_loop():
                     with tempfile.TemporaryDirectory() as tmp:
                         p = Path(tmp)/'model.json'; p.write_bytes(raw)
                         validated = model.load(p)
-                    if validated.get('trained_at', '') >= artifact().get('trained_at', ''):
+                    previous_trained_at = artifact().get('trained_at', '')
+                    if validated.get('trained_at', '') >= previous_trained_at:
                         ARTIFACT = validated
                     LAST_UPDATE = datetime.now(timezone.utc).isoformat()
                     UPDATE_ERROR = None
-        except (httpx.HTTPError, ValueError, OSError, KeyError, TypeError):
+                    model_summary = {}
+                    for key, value in ARTIFACT.get('models', {}).items():
+                        report = value.get('report') or {}
+                        model_summary[key] = {
+                            'mae': report.get('mae'),
+                            'bias': report.get('bias'),
+                            'coverage80': report.get('coverage80'),
+                            'test_games': report.get('test_games'),
+                            'train_games': value.get('train_games'),
+                            'calibration_games': value.get('calibration_games'),
+                        }
+                    emit_diagnostic("LEARNING_MODEL_REFRESH", {
+                        "model_diagnostics": {
+                            "status": "updated" if ARTIFACT.get('trained_at', '') > previous_trained_at else "current",
+                            "version": ARTIFACT.get('version'),
+                            "trained_at": ARTIFACT.get('trained_at'),
+                            "last_update": LAST_UPDATE,
+                            "model_count": len(ARTIFACT.get('models', {})),
+                            "calibrated": False,
+                            "automatic_priority_enabled": False,
+                            "models": model_summary,
+                        }
+                    })
+        except (httpx.HTTPError, ValueError, OSError, KeyError, TypeError) as exc:
             UPDATE_ERROR = 'Обновление модели недоступно; используется последняя проверенная версия'
+            emit_diagnostic("LEARNING_MODEL_REFRESH", {
+                "model_diagnostics": {"status": "error", "error": type(exc).__name__,
+                                      "fallback_version": artifact().get('version')}
+            })
         await asyncio.sleep(3600)
