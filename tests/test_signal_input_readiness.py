@@ -90,7 +90,7 @@ class ReadinessTests(unittest.TestCase):
 
 
 class ExternalLiveProviderTests(unittest.IsolatedAsyncioTestCase):
-    async def test_sportscore_live_candidate_is_matched_without_undefined_repair_helper(self):
+    async def test_sportscore_live_candidate_uses_shared_encoding_repair_helper(self):
         start = datetime.now(timezone.utc).timestamp()
         event = {
             'id': 'pari-live-1', 'team1': 'North City', 'team2': 'South City',
