@@ -48,7 +48,9 @@ def emit_diagnostic(event, payload, *, level=None):
         keys = ("ok", "connected", "host", "total_events", "basketball_events", "checked_at", "checked_at_utc",
                 "events", "saved", "error", "diagnostic_version", "candidate_count", "items",
                 "enabled", "notification_mode", "experimental_enabled", "state_persistent",
-                "daily_report_timezone", "daily_report_hour")
+                "daily_report_timezone", "daily_report_hour", "priority_cards",
+                "research_candidates", "selected", "queued", "decisions", "failures",
+                "sent_total", "detector_errors")
         compact = {k: payload[k] for k in keys if k in payload and payload[k] is not None and not isinstance(payload[k], (list, dict))}
         if isinstance(payload.get("events"), list):
             compact["events"] = len(payload["events"])
@@ -61,6 +63,9 @@ def emit_diagnostic(event, payload, *, level=None):
             compact["failed_attempts"] = sum(bool(a.get("error")) for a in attempts if isinstance(a, dict))
             if level != "info":
                 compact["attempts"] = [{k: a[k] for k in ("host", "status", "error") if k in a} for a in attempts if isinstance(a, dict)]
+        for key in ("selection", "policy_rejections", "states"):
+            if isinstance(payload.get(key), dict):
+                compact[key] = payload[key]
         payload = compact
     print(json.dumps({"level": level, "event": event, **payload}, ensure_ascii=False, default=str),
           file=sys.stderr if level in ("warning", "error", "critical") else sys.stdout, flush=True)
