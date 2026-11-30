@@ -79,7 +79,7 @@ def _competition_key(value: Any, normalize: Callable[[Any], str] | None = None,
     if re.search(r'[nн][cс][aа][aа]',raw,re.I):
         return 'ncaa'
     key = re.sub(
-        r"(basketball|league|championship|tournament|division|conference|cup|men|mens|male|women|woman|female|ladies|girls|u\\d{2}|under\\d{2}|junior|youth|season)",
+        r"(basketball|league|championship|tournament|division|conference|cup|men|mens|male|women|woman|female|ladies|girls|u\d{2}|under\d{2}|junior|youth|season)",
         "", (normalize or _normal)(raw))
     # Explicit competition aliases; do not use fuzzy team-name similarity as a substitute.
     if "cba" in key or "chineseassociation" in key:
