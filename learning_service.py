@@ -135,6 +135,16 @@ def predict(event, target, checked):
     result = dict(status='waiting', target=target, calibrated=False, priority=False, model_version=a['version'])
     try:
         group, state = state_from_event(event, target, checked, strict=False)
+        if state['remaining'] <= 0:
+            observed = state['current'] if target == 'match' else state['period_current']
+            if observed is None:
+                raise ValueError('Завершённый период не содержит подтверждённого счёта')
+            observed = round(float(observed), 1)
+            result.update(status='complete', center=observed, expected_remaining=0.0,
+                          interval80=[observed, observed], profile='observed', cohort=group,
+                          quality_gate='not_applicable', state=state,
+                          reason='Период завершён: показан наблюдаемый счёт, а не новый прогноз')
+            return result
         period, count = event['period'], event['period_count']
         pe, length = state['period_elapsed'], event['period_length_seconds']
         specialist_window = ((period == count and pe >= (720 if count == 2 else 120)) if target == 'match'
