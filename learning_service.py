@@ -118,11 +118,12 @@ def state_from_event(event, target, checked, strict=True):
 def model_quality_rejection(model_row, target):
     """Reject shadow cohorts whose independent holdout error or bias is too high."""
     report = model_row.get('report') or {}
-    games = model.number(report.get('games'))
-    mae = model.number(report.get('mae'))
-    bias = model.number(report.get('bias'))
+    games_raw, mae_raw, bias_raw = report.get('games'), report.get('mae'), report.get('bias')
+    if not all(model.number(v) for v in (games_raw, mae_raw, bias_raw)):
+        return 'Нет достаточной независимой контрольной оценки модели'
+    games, mae, bias = float(games_raw), float(mae_raw), float(bias_raw)
     max_mae, max_bias = (9.0, 4.0) if target == 'match' else (6.0, 3.0)
-    if games is None or games < 15 or mae is None or bias is None:
+    if games < 15:
         return 'Нет достаточной независимой контрольной оценки модели'
     if mae > max_mae or abs(bias) > max_bias:
         return (f'Модель не допущена к показу: контрольная MAE {mae:.2f}, '
