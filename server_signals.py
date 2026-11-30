@@ -13,6 +13,7 @@ import tempfile
 
 import httpx
 import signal_lifecycle as lifecycle
+from runtime_logging import emit_diagnostic
 
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
@@ -353,8 +354,12 @@ async def deliver(cards, current_only=False):
             STATUS['delivery_failures'] = failures
             STATUS['delivery_decisions'] = decisions
             STATUS['delivery_policy_rejections'] = policy_rejections
-            logging.info("SIGNAL_BOT_DELIVERY decisions=%s failures=%s policy_rejections=%s sent_total=%s",
-                         len(decisions), len(failures), policy_rejections, STATUS['sent'])
+            emit_diagnostic("SIGNAL_BOT_DELIVERY", {
+                "decisions": len(decisions), "failures": len(failures),
+                "policy_rejections": policy_rejections, "sent_total": STATUS['sent'],
+                "states": {state: sum(1 for row in decisions if row.get('state') == state)
+                           for state in sorted({row.get('state', 'pending') for row in decisions})},
+            })
         finally:
             db.close()
 
@@ -406,9 +411,13 @@ async def process(data, history):
                   diagnostics=result.get('diagnostics', {}))
     notifications = cards + [card for card in experimental_cards(result) if key_for(card) not in {key_for(x) for x in cards}]
     STATUS['notification_candidates'] = len(notifications)
-    logging.info("SIGNAL_BOT_QUEUE events=%s priority=%s research=%s selected=%s queued=%s",
-                 len(snapshot.get('events', [])), len(cards), len(result.get('researchCandidates', [])),
-                 len(notifications), len(notifications))
+    emit_diagnostic("SIGNAL_BOT_QUEUE", {
+        "events": len(snapshot.get('events', [])), "priority_cards": len(cards),
+        "research_candidates": len(result.get('researchCandidates', [])),
+        "selected": len(notifications), "queued": len(notifications),
+        "selection": STATUS.get("selection_diagnostics", {}),
+        "detector_errors": len(result.get("errors", [])),
+    })
     # Refresh the queue atomically. Disappeared/replaced lines are not retried
     # from an old snapshot, and Telegram latency cannot delay the next fetch.
     PENDING.clear()
