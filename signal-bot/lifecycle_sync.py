@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import time
 import urllib.request
+import urllib.error
 
 
 def sync(state=None, opener=None, sleep=time.sleep):
@@ -16,6 +17,7 @@ def sync(state=None, opener=None, sleep=time.sleep):
         raise ValueError('Unexpected signal service')
     opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}))
     body = gzip.compress(json.dumps({'owner': owner, 'state': state or {}}, ensure_ascii=False, allow_nan=False).encode())
+    last_error = 'no response'
     for attempt in range(5):
         timestamp = str(int(time.time()))
         signature = hmac.new(token.encode(), timestamp.encode()+b'.'+body, hashlib.sha256).hexdigest()
@@ -24,14 +26,23 @@ def sync(state=None, opener=None, sleep=time.sleep):
                      'X-Signal-Signature': signature}, method='POST')
         try:
             with opener.open(request, timeout=45) as response:
-                result = json.load(response)
-            if result.get('schema') != 1:
-                raise ValueError('Unsupported checkpoint response')
-            return result
-        except Exception:
-            if attempt == 4:
-                raise RuntimeError('Signal checkpoint unavailable; previous cache retained') from None
-            sleep(10)
+                response_body = response.read()
+                result = json.loads(response_body.decode('utf-8'))
+                status = getattr(response, 'status', 200)
+            if status != 200:
+                last_error = f'HTTP {status}: {response_body[:400].decode("utf-8", "replace")}'
+            elif not isinstance(result, dict) or result.get('schema') != 1:
+                last_error = f'unsupported checkpoint response: {response_body[:400].decode("utf-8", "replace")}'
+            else:
+                return result
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(400).decode('utf-8', 'replace')
+            last_error = f'HTTP {exc.code}: {detail}'
+        except Exception as exc:
+            last_error = f'{type(exc).__name__}: {str(exc)[:300]}'
+        if attempt == 4:
+            raise RuntimeError(f'Signal checkpoint unavailable; previous cache retained; {last_error}') from None
+        sleep(10)
 
 
 if __name__ == '__main__':
