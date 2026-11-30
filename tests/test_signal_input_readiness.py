@@ -67,6 +67,9 @@ class ReadinessTests(unittest.TestCase):
              'period_count':4,'period_length_seconds':600}
         self.assertIsNone(match_context_rejection_reason(pari,ext,team_confidence=1.0))
         self.assertEqual(match_context_rejection_reason(pari,ext,team_confidence=0.81),'competition_mismatch')
+        no_time = {**ext, 'start_time': None, 'score': [58, 27]}
+        self.assertIsNone(match_context_rejection_reason(pari,no_time,team_confidence=1.0))
+        self.assertEqual(match_context_rejection_reason(pari,no_time,team_confidence=0.81),'competition_mismatch')
 
     def test_live_enrichment_has_shared_team_encoding_repair_helper(self):
         mojibake = 'Тест'.encode('utf-8').decode('latin1')
