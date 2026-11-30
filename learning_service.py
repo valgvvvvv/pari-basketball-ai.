@@ -163,7 +163,9 @@ def predict(event, target, checked):
         if quality_rejection:
             result.update(status='waiting', profile=profile, cohort=group,
                           train_games=m.get('train_games'), calibration_games=m.get('calibration_games'),
-                          report=m.get('report'), quality_gate='blocked', reason=quality_rejection)
+                          report=m.get('report'), quality_gate='blocked',
+                          model_scope='universal_transfer' if profile == 'universal' else 'specialist',
+                          reason=quality_rejection)
             return result
         if (model.stamp(checked) or 0) <= (model.stamp(m['trained_through']) or float('inf')):
             raise ValueError('Модель обучена позже снимка: исторический прогноз запрещён')
