@@ -180,6 +180,9 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
+    if not experimental_enabled():
+        STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
+        return []
     robust = experimental_cards(result)
     if robust:
         return robust
