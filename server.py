@@ -3639,6 +3639,27 @@ async def _refresh_live_enrichment_background(events_snapshot):
                 return counts
             summary = {
                 "events": len(events_snapshot),
+                "event_readiness_samples": [
+                    {
+                        "id": str(e.get("id")),
+                        "teams": str(e.get("team1") or "") + " — " + str(e.get("team2") or ""),
+                        "league": e.get("league"),
+                        "score": e.get("score"),
+                        "period": e.get("period"),
+                        "clock": e.get("clock"),
+                        "source_timer_seconds": e.get("source_timer_seconds"),
+                        "period_count": e.get("period_count"),
+                        "period_length_seconds": e.get("period_length_seconds"),
+                        "format_confirmed": e.get("format_confirmed"),
+                        "timer_semantics_verified": e.get("timer_semantics_verified"),
+                        "clock_integrity_valid": (e.get("clock_integrity") or {}).get("valid"),
+                        "match_elapsed_seconds": e.get("match_elapsed_seconds"),
+                        "period_elapsed_seconds": e.get("period_elapsed_seconds"),
+                        "period_remaining_seconds": e.get("period_remaining_seconds"),
+                        "period_scores": e.get("period_scores"),
+                    }
+                    for e in events_snapshot[:5]
+                ],
                 "native_ids_present": sum(bool((e.get("raw") or {}).get("team1Id") and (e.get("raw") or {}).get("team2Id")) for e in events_snapshot),
                 "pari_ssis": pari_diagnostics,
                 "pari_ssis_states": count_states("pari_ssis_diagnostics"),
