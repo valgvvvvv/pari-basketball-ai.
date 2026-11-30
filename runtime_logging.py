@@ -63,8 +63,9 @@ def emit_diagnostic(event, payload, *, level=None):
             compact["failed_attempts"] = sum(bool(a.get("error")) for a in attempts if isinstance(a, dict))
             if level != "info":
                 compact["attempts"] = [{k: a[k] for k in ("host", "status", "error") if k in a} for a in attempts if isinstance(a, dict)]
-        for key in ("selection", "policy_rejections", "states", "detector_diagnostics", "enrichment_summary", "model_diagnostics"):
-            if isinstance(payload.get(key), dict):
+        for key in ("selection", "policy_rejections", "states", "detector_diagnostics", "enrichment_summary", "model_diagnostics",
+                    "selected_samples", "decision_samples"):
+            if isinstance(payload.get(key), (dict, list)):
                 compact[key] = payload[key]
         payload = compact
     print(json.dumps({"level": level, "event": event, **payload}, ensure_ascii=False, default=str),
