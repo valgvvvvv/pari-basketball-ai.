@@ -860,6 +860,8 @@ def normalize_match_text(value):
         "ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya"
     }))
     value = re.sub(r"\b(bc|basket|basketball|club|team|bk|kk|women|woman|female|girls|w|men|mens|male|m|zh|zhen|zhenshchina|zhenshchiny)\b", " ", value)
+    # Some feeds concatenate gender tags directly to age-group suffixes (U23Women).
+    value = re.sub(r"(women|woman|female|girls|men|mens|male|zh)$", "", value)
     return re.sub(r"[^a-z0-9]+", "", value)
 
 
