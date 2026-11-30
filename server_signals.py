@@ -96,9 +96,6 @@ def experimental_cards(result):
         return []
     selected = []
     rejected = {}
-    # The site watchlist itself has already checked the live window and input quality.
-    # Do not require marketReady here: missing prices/rules/context must be disclosed
-    # in the Telegram message, not silently suppress an otherwise robust site signal.
     blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended', 'overtime'}
     candidates = result.get('researchCandidates', [])
     for card in candidates:
@@ -132,6 +129,72 @@ def experimental_cards(result):
     return sorted(selected, key=lambda card: (-card['signal']['robustness']['probabilityMin'], str(card['event'])))
 
 
+def calculation_direction_cards(result):
+    """Central site calculation directions, clearly labeled as preliminary fallback."""
+    blocked = {'data', 'window', 'preliminary', 'probabilities', 'rules',
+               'overtime', 'prices', 'quote', 'suspended', 'edge'}
+    grouped = {}
+    for row in result.get('evaluations', []):
+        signal = row.get('decision') or {}
+        target = signal.get('target')
+        if target not in ('quarter', 'match') or signal.get('calculationAvailable') is not True:
+            continue
+        if blocked.intersection(signal.get('reasonCodes') or []):
+            continue
+        probability = signal.get('probability')
+        if (isinstance(probability, bool) or not isinstance(probability, (int, float)) or
+                not math.isfinite(probability) or not .65 <= probability <= 1):
+            continue
+        grouped.setdefault(target, []).append(row)
+    selected = []
+    checked_at = result.get('checked_at_utc') or datetime.now(timezone.utc).isoformat()
+    try:
+        expires = datetime.fromisoformat(checked_at.replace('Z', '+00:00')).timestamp()*1000 + 90000
+    except Exception:
+        expires = time.time()*1000 + 90000
+    for target, rows in grouped.items():
+        rows.sort(key=lambda row: float(row['decision'].get('line', 0)))
+        row = rows[(len(rows)-1)//2]
+        signal = dict(row['decision'])
+        event = row.get('source_event_snapshot') or {}
+        event_id = str(row.get('event_id') or event.get('id') or '')
+        if not event_id:
+            continue
+        prediction = row.get('prediction') or {}
+        score = prediction.get('score') or []
+        context = ' · '.join(str(value) for value in (
+            event.get('league') or '',
+            ':'.join(str(int(x)) for x in score) if len(score) == 2 else '',
+            'Q'+str(signal.get('period')) if target == 'quarter' else 'Q4',
+            prediction.get('clock') or '',
+        ) if value)
+        selected.append({
+            'event': event_id,
+            'teams': str(event.get('team1') or 'Команда 1') + ' — ' + str(event.get('team2') or 'Команда 2'),
+            'label': 'Расчётное направление · ' + target + ' · ' + str(signal.get('direction')) + ' ' + str(signal.get('line')),
+            'context': context, 'expires': expires,
+            'signal': {**signal, 'marketReady': False},
+            'calculation_only': True,
+        })
+    return sorted(selected, key=lambda card: (-card['signal']['probability'], str(card['event'])))
+
+
+def notification_cards(result):
+    robust = experimental_cards(result)
+    if robust:
+        return robust
+    fallback = [card for card in result.get('calculationCandidates', [])
+                if notification_policy_allows(card)]
+    STATUS['selection_diagnostics'] = {
+        'mode': 'calculation_fallback' if fallback else 'no_eligible_signal',
+        'research_candidates_seen': len(result.get('researchCandidates', [])),
+        'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
+        'selected': len(fallback), 'market_readiness_required': False,
+        'robust_watchlist_empty': True,
+    }
+    return [{**card, 'experimental': True, 'calculation_only': True} for card in fallback]
+
+
 def message_for(card):
     if not card.get('experimental'):
         return lifecycle.clean_text('🔔 Сигнал\n' + card['teams'] + '\n' + card['label'] + '\n' + card['context'] +
@@ -153,9 +216,15 @@ def message_for(card):
                    '\nПредварительный сигнал для наблюдения: ' + ' '.join(unresolved or ['часть рыночных условий не подтверждена.']))
     if 'overtime' in signal.get('reasonCodes', []):
         market_note = '\nМатч с овертаймом: прогноз не учитывает ОТ. Сигнал не отправляется.'
-    return lifecycle.clean_text((('🔄 Обновление · экспериментальный прогноз\n' if card.get('update') else
-             '🔔 Сигнал · экспериментальный прогноз\n') + card['teams'] + '\n' + label +
-            '\nНаправление сохраняется в сценариях риска. Это не проверенная вероятность выигрыша.' +
+    heading = ('🔔 Расчётное направление · предварительный ориентир\n' if card.get('calculation_only') else
+               '🔄 Обновление · экспериментальный прогноз\n' if card.get('update') else
+               '🔔 Сигнал · экспериментальный прогноз\n')
+    probability_note = ('Оценка модели: ' + format(signal['probability']*100, '.1f') +
+                        '%. Вероятность не калибрована.' if card.get('calculation_only') else '')
+    stability_note = ('Сценарная устойчивость направления не подтверждена; это не уверенный сигнал.' if card.get('calculation_only') else
+                      'Направление сохраняется в сценариях риска. Это не проверенная вероятность выигрыша.')
+    return lifecycle.clean_text((heading + card['teams'] + '\n' + label +
+            '\n' + stability_note + ('\n' + probability_note if probability_note else '') +
             '\n' + card.get('context', '') +
             market_note +
             '\nИзменение линии — обновление наблюдения, а не новый вход.' +
@@ -380,7 +449,9 @@ async def process(data, history):
     for row, identity in zip(result['evaluations'], identities):
         decision = row['decision']
         saved[(str(row['event_id']), decision['target'], decision['period'], decision['line'])] = identity
-    for card in cards + result.get('researchCandidates', []):
+    calculation_candidates = calculation_direction_cards(result)
+    result['calculationCandidates'] = calculation_candidates
+    for card in cards + result.get('researchCandidates', []) + calculation_candidates:
         s = card['signal']
         card['forecast_id'] = saved.get((str(card['event']), s['target'], s['period'], s['line']))
         event = next((e for e in snapshot.get('events', []) if str(e.get('id')) == str(card['event'])), {})
@@ -410,7 +481,8 @@ async def process(data, history):
                   calculation_errors=result['errors'],
                   research_candidates=result.get('researchCandidates', []),
                   diagnostics=result.get('diagnostics', {}))
-    notifications = cards + [card for card in experimental_cards(result) if key_for(card) not in {key_for(x) for x in cards}]
+    notifications = cards + [card for card in notification_cards(result)
+                                 if key_for(card) not in {key_for(x) for x in cards}]
     STATUS['notification_candidates'] = len(notifications)
     emit_diagnostic("SIGNAL_BOT_QUEUE", {
         "events": len(snapshot.get('events', [])), "priority_cards": len(cards),
