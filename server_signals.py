@@ -455,6 +455,7 @@ async def deliver(cards, current_only=False):
                     "policy_rejections": policy_rejections, "sent_total": STATUS['sent'],
                     "states": {state: sum(1 for row in decisions if row.get('state') == state)
                                for state in sorted({row.get('state', 'pending') for row in decisions})},
+                    "decision_samples": decisions[:5],
                 })
         finally:
             db.close()
@@ -516,6 +517,18 @@ async def process(data, history):
         "selected": len(notifications), "queued": len(notifications),
         "selection": STATUS.get("selection_diagnostics", {}),
         "detector_diagnostics": result.get("diagnostics", {}),
+        "selected_samples": [
+            {
+                "event": str(card.get("event")),
+                "target": (card.get("signal") or {}).get("target"),
+                "period": (card.get("signal") or {}).get("period"),
+                "elapsed_seconds": (card.get("signal") or {}).get("elapsedSeconds"),
+                "period_length_seconds": (card.get("signal") or {}).get("periodLengthSeconds"),
+                "line": (card.get("signal") or {}).get("line"),
+                "direction": (card.get("signal") or {}).get("direction"),
+            }
+            for card in notifications[:5]
+        ],
         "detector_errors": len(result.get("errors", [])),
     })
     # Refresh the queue atomically. Disappeared/replaced lines are not retried
