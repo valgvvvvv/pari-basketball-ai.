@@ -114,6 +114,20 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         self.assertIn("не калибрована",signals.message_for(fallback[0]))
         self.assertIn("не уверенный сигнал",signals.message_for(fallback[0]))
 
+    async def test_delivery_waits_for_checkpoint_restore_after_restart(self):
+        row=card()
+        row["experimental"]=True
+        row["forecast_id"]="forecast-checkpoint-gate"
+        signals.STATUS["checkpoint_ready"]=False
+        with patch.object(signals,"say",new=AsyncMock(return_value={"message_id":88})) as send:
+            await signals.deliver([row])
+            send.assert_not_awaited()
+            self.assertTrue(signals.STATUS["delivery_waiting_for_checkpoint"])
+            signals.STATUS["checkpoint_ready"]=True
+            await signals.deliver([row])
+            send.assert_awaited_once()
+            self.assertNotIn("delivery_waiting_for_checkpoint",signals.STATUS)
+
     async def test_already_sent_queue_item_is_removed_without_log_spam(self):
         row=card()
         row["experimental"]=True
