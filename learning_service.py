@@ -106,6 +106,21 @@ def state_from_event(event, target, checked, strict=True):
     return group, state
 
 
+def model_quality_rejection(model_row, target):
+    """Reject shadow cohorts whose independent holdout error or bias is too high."""
+    report = model_row.get('report') or {}
+    games = model.number(report.get('games'))
+    mae = model.number(report.get('mae'))
+    bias = model.number(report.get('bias'))
+    max_mae, max_bias = (9.0, 4.0) if target == 'match' else (6.0, 3.0)
+    if games is None or games < 20 or mae is None or bias is None:
+        return 'Нет достаточной независимой контрольной оценки модели'
+    if mae > max_mae or abs(bias) > max_bias:
+        return (f'Модель не допущена к показу: контрольная MAE {mae:.2f}, '
+                f'систематическая ошибка {bias:+.2f}; пределы {max_mae:.1f}/{max_bias:.1f}')
+    return None
+
+
 def predict(event, target, checked):
     a = artifact()
     result = dict(status='waiting', target=target, calibrated=False, priority=False, model_version=a['version'])
@@ -125,6 +140,12 @@ def predict(event, target, checked):
             group, profile = 'universal', 'universal'
         if m is None:
             raise ValueError('Общая модель ещё не загружена')
+        quality_rejection = model_quality_rejection(m, target)
+        if quality_rejection:
+            result.update(status='waiting', profile=profile, cohort=group,
+                          train_games=m.get('train_games'), calibration_games=m.get('calibration_games'),
+                          report=m.get('report'), quality_gate='blocked', reason=quality_rejection)
+            return result
         if (model.stamp(checked) or 0) <= (model.stamp(m['trained_through']) or float('inf')):
             raise ValueError('Модель обучена позже снимка: исторический прогноз запрещён')
         for k in ('elapsed', 'remaining') if profile != 'universal' else ():
@@ -284,8 +305,8 @@ async def refresh_loop():
                         model_summary[key] = {
                             'mae': report.get('mae'),
                             'bias': report.get('bias'),
-                            'coverage80': report.get('coverage80'),
-                            'test_games': report.get('test_games'),
+                            'coverage80': report.get('interval80_coverage'),
+                            'test_games': report.get('games'),
                             'train_games': value.get('train_games'),
                             'calibration_games': value.get('calibration_games'),
                         }
