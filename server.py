@@ -865,6 +865,38 @@ def normalize_match_text(value):
     return re.sub(r"[^a-z0-9]+", "", value)
 
 
+def normalize_competition_text(value):
+    """Keep token boundaries while canonicalizing Russian/English competition labels."""
+    import unicodedata
+    value = repair_team_encoding(value)
+    value = unicodedata.normalize("NFKD", str(value or "").casefold())
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = value.translate(str.maketrans({
+        "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e",
+        "ж":"zh","з":"z","и":"i","й":"j","к":"k","л":"l","м":"m",
+        "н":"n","о":"o","п":"p","р":"r","с":"s","т":"t","у":"u",
+        "ф":"f","х":"h","ц":"ts","ч":"ch","ш":"sh","щ":"shch",
+        "ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya"
+    }))
+    value = re.sub(r"\\bdo\\s*(\\d{2})\\s*let\\b", r"u\\1", value)
+    aliases = {
+        "braziliya":"brazil", "frantsiya":"france", "shvetsiya":"sweden",
+        "germaniya":"germany", "ispaniya":"spain", "italiya":"italy",
+        "serbiya":"serbia", "litva":"lithuania", "latviya":"latvia",
+        "estoniya":"estonia", "finlyandiya":"finland", "sloveniya":"slovenia",
+        "chehiya":"czechia", "gretsiya":"greece", "turetsiya":"turkey",
+        "polsha":"poland", "ukraina":"ukraine", "rossiya":"russia",
+        "evropa":"european", "chm":"world", "otborochnyy":"qualifiers",
+        "otborochnyj":"qualifiers", "otborochnyi":"qualifiers",
+        "turnir":"qualifiers", "zhenshchiny":"women", "zhenshchina":"women",
+        "zhenshch":"women", "zhen":"women", "zh":"women",
+        "muzhchiny":"men", "muzhchina":"men", "muzh":"men"
+    }
+    for source, target in aliases.items():
+        value = re.sub(rf"\\b{re.escape(source)}\\b", target, value)
+    return re.sub(r"[^a-z0-9]+", " ", value).strip()
+
+
 def team_name_score(a, b):
     """Compare two team names using conservative transliteration and known aliases."""
     from difflib import SequenceMatcher
@@ -2076,7 +2108,7 @@ async def _enrich_with_sofascore_live(events):
             "external_period": best[1]["period"] if best else None,
             "external_clock": best[1]["clock"] if best else None,
             "context_rejection": external_match_context_rejection_reason(
-                pari, best[1], norm, repair_team_encoding, team_confidence=best[0]) if best else "no_external_candidate",
+                pari, best[1], normalize_competition_text, repair_team_encoding, team_confidence=best[0]) if best else "no_external_candidate",
             "applied": False,
             "rejection_reason": None,
         }
