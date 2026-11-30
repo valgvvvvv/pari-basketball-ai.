@@ -77,8 +77,9 @@ def notification_policy_allows(card):
             not math.isfinite(elapsed) or not math.isfinite(length) or
             elapsed < 0 or elapsed >= length):
         return False
-    if card.get('experimental') and signal.get('marketReady') is not True:
-        return False
+    # marketReady is a disclosure flag, not a delivery gate. The watchlist
+    # already selects robust directions; missing market prices/rules are
+    # explicitly disclosed in the Telegram message instead of silently dropped.
     if target == 'quarter':
         return (isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4
                 and 240 <= elapsed <= 480)
