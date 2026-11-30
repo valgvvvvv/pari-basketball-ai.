@@ -365,6 +365,8 @@ async def deliver(cards, current_only=False):
                     continue
                 if db.execute('SELECT 1 FROM sent WHERE key=?', (key,)).fetchone():
                     decision['state'] = 'already_sent'
+                    if PENDING.get(key) is card:
+                        PENDING.pop(key, None)
                     continue
                 if RETRY_AT.get(key, 0) > time.time():
                     decision['state'] = 'retry_wait'
@@ -385,6 +387,8 @@ async def deliver(cards, current_only=False):
                 # Checkpoint receipts survive a reset of the delivery dedupe DB.
                 if any(key_for({**r['payload']}) == key for r in records):
                     decision['state'] = 'already_sent'
+                    if PENDING.get(key) is card:
+                        PENDING.pop(key, None)
                     continue
                 previous = [r for r in records if r['payload']['event'] == str(card['event'])]
                 root = min(previous, key=lambda r: r['sent_at']) if previous else None
@@ -436,7 +440,7 @@ async def deliver(cards, current_only=False):
             STATUS['delivery_failures'] = failures
             STATUS['delivery_decisions'] = decisions
             STATUS['delivery_policy_rejections'] = policy_rejections
-            if decisions or failures or policy_rejections:
+            if any(row.get('state') not in ('already_sent', 'replaced') for row in decisions) or failures or policy_rejections:
                 emit_diagnostic("SIGNAL_BOT_DELIVERY", {
                     "decisions": len(decisions), "failures": len(failures),
                     "policy_rejections": policy_rejections, "sent_total": STATUS['sent'],
