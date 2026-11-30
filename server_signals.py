@@ -88,26 +88,45 @@ def notification_policy_allows(card):
 
 
 def experimental_cards(result):
-    """Opted-in research watchlist, without promoting it to validated priority."""
+    """Forward robust site watchlist signals without pretending the market is verified."""
     if not experimental_enabled():
+        STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
     selected = []
-    # Mirror the site's explicitly opted-in RESEARCH watchlist, whose selector
-    # already applies these input/window gates. Market/model blockers remain in
-    # the immutable signal and its warning; this never promotes betting readiness.
+    rejected = {}
+    # The site watchlist itself has already checked the live window and input quality.
+    # Do not require marketReady here: missing prices/rules/context must be disclosed
+    # in the Telegram message, not silently suppress an otherwise robust site signal.
     blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended'}
-    for card in result.get('researchCandidates', []):
+    candidates = result.get('researchCandidates', [])
+    for card in candidates:
         signal = card.get('signal', {})
         robust = signal.get('robustness') or {}
         probability = robust.get('probabilityMin')
-        if (not notification_policy_allows(card) or signal.get('marketReady') is not True or
-                signal.get('watchlist') is not True or
-                robust.get('available') is not True or robust.get('directionStable') is not True or
-                isinstance(probability, bool) or not isinstance(probability, (int, float)) or
-                not math.isfinite(probability) or not .65 <= probability <= 1 or
-                blocked.intersection(signal.get('reasonCodes', []))):
+        reasons = []
+        if not notification_policy_allows(card):
+            reasons.append('time_or_format_policy')
+        if signal.get('watchlist') is not True:
+            reasons.append('not_site_watchlist')
+        if robust.get('available') is not True:
+            reasons.append('robustness_unavailable')
+        if robust.get('directionStable') is not True:
+            reasons.append('direction_unstable')
+        if (isinstance(probability, bool) or not isinstance(probability, (int, float)) or
+                not math.isfinite(probability) or not .65 <= probability <= 1):
+            reasons.append('probability_below_0_65_or_missing')
+        for code in sorted(blocked.intersection(signal.get('reasonCodes', []))):
+            reasons.append('signal_' + code)
+        if reasons:
+            for reason in reasons:
+                rejected[reason] = rejected.get(reason, 0) + 1
             continue
         selected.append({**card, 'experimental': True})
+    STATUS['selection_diagnostics'] = {
+        'mode': 'experimental_watchlist', 'research_candidates_seen': len(candidates),
+        'selected': len(selected), 'rejected': rejected,
+        'market_readiness_required': False,
+    }
     return sorted(selected, key=lambda card: (-card['signal']['robustness']['probabilityMin'], str(card['event'])))
 
 
@@ -228,8 +247,17 @@ async def deliver(cards, current_only=False):
                 return
             failures = []
             decisions = []
+            policy_rejections = {}
             for card in cards:
                 if not notification_policy_allows(card):
+                    signal = card.get('signal') or {}
+                    origin = card.get('origin') or {}
+                    reason = ('period_count' if origin.get('period_count') != 4 else
+                              'missing_or_invalid_clock' if not isinstance(signal.get('elapsedSeconds'), (int, float)) or
+                                  not isinstance(signal.get('periodLengthSeconds'), (int, float)) else
+                              'outside_quarter_window' if signal.get('target') == 'quarter' else
+                              'outside_match_window' if signal.get('target') == 'match' else 'unsupported_target')
+                    policy_rejections[reason] = policy_rejections.get(reason, 0) + 1
                     continue
                 key = key_for(card)
                 decision = {'event': str(card['event']), 'target': card['signal']['target'],
@@ -314,6 +342,7 @@ async def deliver(cards, current_only=False):
                     STATUS['audit_error'] = 'sent_receipt_not_saved'
             STATUS['delivery_failures'] = failures
             STATUS['delivery_decisions'] = decisions
+            STATUS['delivery_policy_rejections'] = policy_rejections
         finally:
             db.close()
 
