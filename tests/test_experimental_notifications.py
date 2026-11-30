@@ -39,7 +39,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         signals.RESULT_LOCK=asyncio.Lock()
         signals.COMMAND_LOCK=asyncio.Lock()
         signals.PENDING.clear(); signals.RETRY_AT.clear(); signals.WAKE=asyncio.Event()
-        signals.STATUS.update(cards=[],error=None,sent=0)
+        signals.STATUS.update(cards=[],error=None,sent=0,checkpoint_ready=True)
 
     async def asyncTearDown(self):
         self.audit.stop(); self.state.stop(); self.env.stop(); self.path.unlink(missing_ok=True)
