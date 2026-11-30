@@ -24,6 +24,10 @@ def body(payload):
 
 def participant_identity_reason(data, event):
     """Explain strict PARI event/participant identity rejection without relaxing it."""
+    if not data:
+        return 'empty_or_non_ok_api_response'
+    if not data.get('eventId'):
+        return 'response_event_id_missing'
     if str(data.get('eventId')) != str(event.get('id')):
         return 'event_id_mismatch'
     if str(data.get('sport')) != '3':
@@ -212,6 +216,10 @@ async def enrich(events):
                             'state':'review_unavailable','identity_reason':identity_reason,
                             'identity_fields': {
                                 'requested_event_id': str(event.get('id')),
+                                'api_result': payload.get('result') if isinstance(payload, dict) else None,
+                                'api_message': str(payload.get('message') or payload.get('error') or '')[:160] if isinstance(payload, dict) else '',
+                                'payload_keys': sorted(payload.keys())[:20] if isinstance(payload, dict) else [],
+                                'response_keys': sorted(review_data.keys())[:20],
                                 'response_event_id': review_data.get('eventId'),
                                 'response_event_iid': review_data.get('eventIid'),
                                 'response_sport': review_data.get('sport'),
