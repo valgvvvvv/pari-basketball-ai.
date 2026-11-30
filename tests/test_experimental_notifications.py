@@ -122,6 +122,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
              patch.object(signals,"emit_diagnostic") as emit:
             await signals.deliver([row],current_only=True)
             self.assertEqual(send.await_count,1)
+            emit.reset_mock()
             signals.PENDING[key]=row
             await signals.deliver([row],current_only=True)
             self.assertEqual(send.await_count,1)
