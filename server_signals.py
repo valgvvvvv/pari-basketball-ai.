@@ -327,12 +327,21 @@ def public_status():
             'daily_report_timezone': 'Europe/Moscow', 'daily_report_hour': 23, 'enabled': enabled(), 'notification_mode': notification_mode(), 'state_persistent': False,
             'age_seconds': round(age, 1) if age is not None else None,
             'detector_fresh': age is not None and 0 <= age <= 90,
+            'checkpoint_ready': STATUS.get('checkpoint_ready') is True,
+            'delivery_waiting_for_checkpoint': STATUS.get('delivery_waiting_for_checkpoint', False),
             'limitation': 'Runs while the free Render service is awake; state is lost after ephemeral disk resets.'}
 
 
 async def deliver(cards, current_only=False):
     if not enabled():
         return
+    # The service uses an ephemeral disk. Do not send anything after a restart
+    # until GitHub Actions has restored the signed lifecycle checkpoint; otherwise
+    # the process could forget an already-sent Telegram receipt and duplicate it.
+    if STATUS.get('checkpoint_ready') is not True:
+        STATUS['delivery_waiting_for_checkpoint'] = True
+        return
+    STATUS.pop('delivery_waiting_for_checkpoint', None)
     async with LOCK, RESULT_LOCK:
         db = connection()
         try:
