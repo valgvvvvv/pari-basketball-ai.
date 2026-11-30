@@ -878,7 +878,7 @@ def normalize_competition_text(value):
         "ф":"f","х":"h","ц":"ts","ч":"ch","ш":"sh","щ":"shch",
         "ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya"
     }))
-    value = re.sub(r"\\bdo\\s*(\\d{2})\\s*let\\b", r"u\\1", value)
+    value = re.sub(r"\bdo\s*(\d{2})\s*let\b", r"u\1", value)
     aliases = {
         "braziliya":"brazil", "frantsiya":"france", "shvetsiya":"sweden",
         "germaniya":"germany", "ispaniya":"spain", "italiya":"italy",
@@ -893,7 +893,7 @@ def normalize_competition_text(value):
         "muzhchiny":"men", "muzhchina":"men", "muzh":"men"
     }
     for source, target in aliases.items():
-        value = re.sub(rf"\\b{re.escape(source)}\\b", target, value)
+        value = re.sub(rf"\b{re.escape(source)}\b", target, value)
     return re.sub(r"[^a-z0-9]+", " ", value).strip()
 
 
@@ -1831,7 +1831,7 @@ async def _enrich_with_sofascore_live(events):
                      for row in external_rows),
                     key=lambda x: x[0], reverse=True,
                 )
-                ranked = [candidate for candidate in all_ranked if external_match_context_compatible(pari, candidate[1], norm, repair_team_encoding, team_confidence=candidate[0])]
+                ranked = [candidate for candidate in all_ranked if external_match_context_compatible(pari, candidate[1], normalize_competition_text, repair_team_encoding, team_confidence=candidate[0])]
                 best = ranked[0] if ranked else (all_ranked[0] if all_ranked else None)
                 diagnostic = {
                     "pari_match": str(pari.get("team1") or "") + " — " + str(pari.get("team2") or ""),
