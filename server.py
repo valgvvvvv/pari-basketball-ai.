@@ -1796,6 +1796,12 @@ async def _enrich_with_sofascore_live(events):
                     "external_score": best[1]["score"] if best else None,
                     "external_period": best[1]["period"] if best else None,
                     "external_clock": best[1]["clock"] if best else None,
+                    "pari_league": pari.get("league") or pari.get("competitionName") or pari.get("sport_name"),
+                    "pari_start_time": pari.get("start_time") or pari.get("startTime"),
+                    "external_league": best[1].get("league") if best else None,
+                    "external_start_time": best[1].get("start_time") if best else None,
+                    "external_period_count": best[1].get("period_count") if best else None,
+                    "external_period_length_seconds": best[1].get("period_length_seconds") if best else None,
                     "context_rejection": external_match_context_rejection_reason(
                         pari, best[1], norm, repair_team_encoding) if best else "no_external_candidate",
                     "applied": False,
