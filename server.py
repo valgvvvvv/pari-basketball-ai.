@@ -3664,6 +3664,21 @@ async def _refresh_live_enrichment_background(events_snapshot):
                         "period_elapsed_seconds": e.get("period_elapsed_seconds"),
                         "period_remaining_seconds": e.get("period_remaining_seconds"),
                         "period_scores": e.get("period_scores"),
+                        "period_format_source": e.get("period_format_source"),
+                        "competition_id_candidates": [
+                            str(value) for value in (
+                                e.get("competition_id"), e.get("competitionId"),
+                                e.get("tournament_id"), e.get("tournamentId"),
+                                e.get("championship_id"), e.get("championshipId"),
+                                e.get("sportId"),
+                                (e.get("raw") or {}).get("competitionId"),
+                                (e.get("raw") or {}).get("tournamentId"),
+                                (e.get("raw") or {}).get("championshipId"),
+                                (e.get("raw") or {}).get("sportId"),
+                                ((e.get("raw") or {}).get("eventMisc") or {}).get("competitionId"),
+                                ((e.get("raw") or {}).get("liveInfo") or {}).get("competitionId"),
+                            ) if value is not None
+                        ],
                     }
                     for e in events_snapshot[:5]
                 ],
