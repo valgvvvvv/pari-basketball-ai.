@@ -1812,6 +1812,14 @@ async def _enrich_with_sofascore_live(events):
                                     "clock_found": bool(row.get("clock")),
                                     "period_length_found": bool(row.get("period_length_seconds")),
                                     "statistics_count": len(detail_statistics),
+                                    "statistics_sample": [
+                                        {k: stat.get(k) for k in ("group", "name", "metric_key", "home", "away")}
+                                        for stat in detail_statistics[:12]
+                                    ],
+                                    "detail_time": payload.get("time") if isinstance(payload, dict) else None,
+                                    "live_minute": payload.get("live_minute") if isinstance(payload, dict) else None,
+                                    "status_text": payload.get("status_text") if isinstance(payload, dict) else None,
+                                    "competition": payload.get("competition") if isinstance(payload, dict) else None,
                                     "stats_shape": stats_shape(stats_node),
                                     "keys": detail_keys[:30],
                                 })
