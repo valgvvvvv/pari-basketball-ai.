@@ -205,3 +205,31 @@ class LearningTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LearningServiceQualityTests(unittest.TestCase):
+    def test_rejects_universal_match_with_high_holdout_error_and_bias(self):
+        reason = learning_service.model_quality_rejection(
+            {"report": {"games": 132, "mae": 12.49, "bias": 8.59}}, "match")
+        self.assertIn("не допущена", reason)
+        self.assertIn("12.49", reason)
+
+    def test_allows_4x10_match_cohort_with_acceptable_holdout_metrics(self):
+        self.assertIsNone(learning_service.model_quality_rejection(
+            {"report": {"games": 37, "mae": 7.77, "bias": 0.71}}, "match"))
+
+    def test_requires_minimum_independent_holdout_sample(self):
+        reason = learning_service.model_quality_rejection(
+            {"report": {"games": 12, "mae": 4.0, "bias": 0.1}}, "match")
+        self.assertIn("независимой контрольной", reason)
+
+    def test_period_model_has_separate_error_threshold(self):
+        reason = learning_service.model_quality_rejection(
+            {"report": {"games": 30, "mae": 6.38, "bias": 2.97}}, "period")
+        self.assertIn("не допущена", reason)
+        self.assertIsNone(learning_service.model_quality_rejection(
+            {"report": {"games": 30, "mae": 5.48, "bias": 2.52}}, "period"))
+
+
+if __name__ == "__main__":
+    unittest.main()
