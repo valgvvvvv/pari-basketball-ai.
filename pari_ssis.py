@@ -11,6 +11,11 @@ from datetime import datetime, timezone
 import httpx
 
 BASE = 'https://line-vk01-w.pb06e2-resources.ru/ssis/api/v1/'
+BASES = (
+    BASE,
+    'https://line-vk02-w.pb06e2-resources.ru/ssis/api/v1/',
+    'https://line-lb51-w.pb06e2-resources.com/ssis/api/v1/',
+)
 KINDS = dict(zip(
     ['1','30','14','21','58','59','61','62','63','70','71','72','73','74','75','76','77','78','79','80','81','82','120','121','122','123','125','126','127','128','129'],
     ['result_code','points','fouls','blocks','assists','biggest_lead','defensive_rebounds','free_throws_made','free_throws_attempted','offensive_rebounds','rebounds','steals','team_leads','team_rebounds','team_turnovers','three_pointers_made','three_pointers_attempted','time_in_lead','timeouts','turnovers','two_pointers_made','two_pointers_attempted','field_goals_attempted','field_goals_made','free_throws_attempted','free_throws_made','personal_fouls','technical_fouls','three_pointers_attempted','three_pointers_made','rebounds']))
@@ -20,6 +25,32 @@ _CURSOR = 0
 
 def body(payload):
     return payload.get('response', {}) if isinstance(payload, dict) and payload.get('result') == 'OK' else {}
+
+
+async def request_with_fallback(client, route, params, attempts=None):
+    """Try known PARI line hosts; only accept a valid OK response body."""
+    attempts = attempts if attempts is not None else []
+    last_error = None
+    for base in BASES:
+        host = base.split('/')[2]
+        try:
+            response = await client.get(base + route, params={**params, 'sysId': 21}, timeout=2.2)
+            response.raise_for_status()
+            payload = response.json()
+            if body(payload):
+                attempts.append({'host': host, 'state': 'ok'})
+                return payload
+            state = 'api_error' if isinstance(payload, dict) and payload.get('result') == 'ERROR' else 'empty_response'
+            attempts.append({'host': host, 'state': state,
+                             'api_message': str(payload.get('message') or payload.get('error') or '')[:120]
+                             if isinstance(payload, dict) else ''})
+            last_error = RuntimeError('PARI_SSIS_' + state.upper())
+        except httpx.HTTPError as exc:
+            attempts.append({'host': host, 'state': 'http_error', 'error': type(exc).__name__})
+            last_error = exc
+    if last_error:
+        raise last_error
+    raise RuntimeError('PARI_SSIS_NO_HOSTS')
 
 
 def participant_identity_reason(data, event):
@@ -196,24 +227,24 @@ async def enrich(events):
     sem = asyncio.Semaphore(4)
     errors, matched = [], []
     async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
-        async def request(route, params):
+        async def request(route, params, attempts):
             async with sem:
-                r = await client.get(BASE+route, params={**params,'sysId':21})
-                r.raise_for_status()
-                return r.json()
+                return await request_with_fallback(client, route, params, attempts)
         async def one(event):
             identity = (str(event['id']),str(event.get('start_time')),
                 str(event['raw'].get('team1Id')),str(event['raw'].get('team2Id')))
+            attempts = []
             try:
                 cached = _REVIEWS.get(identity)
                 if not cached or cached[0] <= time.time():
-                    payload = await request('eventReview', {'eventId':event['id']})
+                    payload = await request('eventReview', {'eventId':event['id']}, attempts)
                     review_data = body(payload)
                     identity_reason = participant_identity_reason(review_data, event)
                     history = parse_review(payload,event,datetime.now(timezone.utc).isoformat())
                     if not history:
                         event['pari_ssis_diagnostics'] = {
                             'state':'review_unavailable','identity_reason':identity_reason,
+                            'request_attempts': attempts,
                             'identity_fields': {
                                 'requested_event_id': str(event.get('id')),
                                 'api_result': payload.get('result') if isinstance(payload, dict) else None,
@@ -232,14 +263,16 @@ async def enrich(events):
                 event['team_history'] = history
                 if not event.get('league'):
                     event['league'] = history['league'].get('rus') or history['league'].get('eng') or ''
-                payload = await request('eventStatistic', {'eventIid':history['event_iid']})
+                payload = await request('eventStatistic', {'eventIid':history['event_iid']}, attempts)
                 result = parse_statistics(payload,event,datetime.now(timezone.utc).isoformat())
                 event.setdefault('external_statistics',[]).extend(result.pop('statistics'))
                 event.setdefault('period_statistics',[]).extend(result.pop('periods'))
+                result['request_attempts'] = attempts
                 event['pari_ssis_diagnostics'] = result
                 matched.append(event['id'])
             except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
-                event['pari_ssis_diagnostics'] = {'state':'source_unavailable','error':type(exc).__name__}
+                event['pari_ssis_diagnostics'] = {'state':'source_unavailable','error':type(exc).__name__,
+                    'request_attempts': attempts}
                 errors.append(type(exc).__name__)
         await asyncio.gather(*(one(e) for e in selected))
     for key in list(_REVIEWS):
