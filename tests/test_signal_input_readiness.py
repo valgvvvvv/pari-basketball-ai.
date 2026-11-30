@@ -83,6 +83,57 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(server.PARI_COMPETITION_FORMATS['15100']['period_length_seconds'],600)
 
 
+class ExternalLiveProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sportscore_live_candidate_is_matched_without_undefined_repair_helper(self):
+        start = datetime.now(timezone.utc).timestamp()
+        event = {
+            'id': 'pari-live-1', 'team1': 'North City', 'team2': 'South City',
+            'league': 'Regional Cup', 'start_time': start,
+            'score': None, 'period': None, 'clock': None,
+            'period_count': 4, 'period_length_seconds': 600,
+            'external_statistics': [],
+        }
+        match = {
+            'home': {'name': 'North City'}, 'away': {'name': 'South City'},
+            'home_score': 48, 'away_score': 43, 'status': 'live Q2',
+            'period': 2, 'clock': '05:20', 'league': 'Regional Cup',
+            'start_time': start, 'period_count': 4,
+        }
+
+        class Response:
+            def __init__(self, status, payload):
+                self.status_code = status
+                self.payload = payload
+            def json(self):
+                return self.payload
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise server.httpx.HTTPStatusError(
+                        'provider response', request=Mock(), response=Mock(status_code=self.status_code))
+
+        class FakeClient:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                return False
+            async def get(self, url, **kwargs):
+                if 'sofascore.com' in url:
+                    return Response(403, {})
+                if 'sportscore.com' in url:
+                    return Response(200, {'matches': [match]})
+                return Response(200, {'events': []})
+
+        with patch.object(server.httpx, 'AsyncClient', side_effect=lambda *a, **k: FakeClient()):
+            result = await server._enrich_with_sofascore_live([event])
+
+        self.assertEqual(result['sportscore_matched'], 1)
+        self.assertEqual(event['external_live']['source'], 'SportScore')
+        self.assertEqual(event['external_live']['score'], [48, 43])
+        self.assertEqual(event['external_live']['period'], 2)
+        self.assertEqual(event['external_live']['clock'], '05:20')
+        self.assertNotIn('NameError', (result.get('sportscore_diagnostics') or {}).get('sportscore_errors', []))
+
+
 class FastPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_fast_refresh_does_not_wait_for_the_slow_provider_task(self):
         d=fixture();e=d['event'];now=datetime.now(timezone.utc).isoformat()
