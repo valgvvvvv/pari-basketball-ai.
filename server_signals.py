@@ -139,10 +139,19 @@ def message_for(card):
     target = ('Матч · основное время' if signal['target'] == 'match' else
               'Тайм ' + str(signal['period']) if signal['target'] == 'half' else 'Четверть Q' + str(signal['period']))
     label = target + ' · ' + signal['direction'] + ' ' + format(signal['line'], 'g')
+    reason_notes = {
+        'rules': 'Правила расчёта рынка не подтверждены.',
+        'prices': 'Нет подтверждённых котировок обеих сторон.',
+        'quote': 'Свежесть котировки не подтверждена.',
+        'context': 'Недостаточно подтверждённой игровой статистики.',
+        'regime': 'Обнаружен нестандартный игровой режим.',
+        'edge': 'Преимущество относительно линии не подтверждено.',
+    }
+    unresolved = [reason_notes[key] for key in signal.get('reasonCodes', []) if key in reason_notes]
     market_note = ('\nРынок совместим; преимущество не проверено.' if signal.get('marketReady') else
-                   '\nТолько ориентир для наблюдения: правила или цены рынка не подтверждены.')
+                   '\nПредварительный сигнал для наблюдения: ' + ' '.join(unresolved or ['часть рыночных условий не подтверждена.']))
     if 'overtime' in signal.get('reasonCodes', []):
-        market_note = '\nТолько ориентир для наблюдения: рынок с ОТ, прогноз без ОТ. Для этого рынка не применять.'
+        market_note = '\nМатч с овертаймом: прогноз не учитывает ОТ. Сигнал не отправляется.'
     return lifecycle.clean_text((('🔄 Обновление · экспериментальный прогноз\n' if card.get('update') else
              '🔔 Сигнал · экспериментальный прогноз\n') + card['teams'] + '\n' + label +
             '\nНаправление сохраняется в сценариях риска. Это не проверенная вероятность выигрыша.' +
@@ -344,6 +353,8 @@ async def deliver(cards, current_only=False):
             STATUS['delivery_failures'] = failures
             STATUS['delivery_decisions'] = decisions
             STATUS['delivery_policy_rejections'] = policy_rejections
+            logging.info("SIGNAL_BOT_DELIVERY decisions=%s failures=%s policy_rejections=%s sent_total=%s",
+                         len(decisions), len(failures), policy_rejections, STATUS['sent'])
         finally:
             db.close()
 
@@ -395,6 +406,9 @@ async def process(data, history):
                   diagnostics=result.get('diagnostics', {}))
     notifications = cards + [card for card in experimental_cards(result) if key_for(card) not in {key_for(x) for x in cards}]
     STATUS['notification_candidates'] = len(notifications)
+    logging.info("SIGNAL_BOT_QUEUE events=%s priority=%s research=%s selected=%s queued=%s",
+                 len(snapshot.get('events', [])), len(cards), len(result.get('researchCandidates', [])),
+                 len(notifications), len(notifications))
     # Refresh the queue atomically. Disappeared/replaced lines are not retried
     # from an old snapshot, and Telegram latency cannot delay the next fetch.
     PENDING.clear()
