@@ -94,7 +94,8 @@ def _competition_key(value: Any, normalize: Callable[[Any], str] | None = None,
 
 def match_context_rejection_reason(pari: dict, external: dict,
                                     normalize: Callable[[Any], str] | None = None,
-                                    repair: Callable[[Any], str] | None = None) -> str | None:
+                                    repair: Callable[[Any], str] | None = None,
+                                    team_confidence: float | None = None) -> str | None:
     """Return the exact conservative context rejection reason, or None if compatible."""
     pari = pari if isinstance(pari, dict) else {}
     external = external if isinstance(external, dict) else {}
@@ -139,6 +140,12 @@ def match_context_rejection_reason(pari: dict, external: dict,
         suffix_match = len(min(a, b, key=len)) >= 3 and (a.endswith(b) or b.endswith(a))
         if overlap >= 0.5 or similarity >= 0.45 or suffix_match:
             return None
+        # A high-confidence two-team match within the same fixture window may
+        # legitimately carry a different provider competition label. Gender,
+        # age and known period-format conflicts were rejected above.
+        if (same_fixture_window and isinstance(team_confidence, (int, float))
+                and not isinstance(team_confidence, bool) and team_confidence >= 0.82):
+            return None
         return "competition_mismatch"
     if same_fixture_window:
         return None
@@ -147,6 +154,7 @@ def match_context_rejection_reason(pari: dict, external: dict,
 
 def match_context_compatible(pari: dict, external: dict,
                              normalize: Callable[[Any], str] | None = None,
-                             repair: Callable[[Any], str] | None = None) -> bool:
+                             repair: Callable[[Any], str] | None = None,
+                             team_confidence: float | None = None) -> bool:
     """Require compatible event context in addition to a two-team name match."""
-    return match_context_rejection_reason(pari, external, normalize, repair) is None
+    return match_context_rejection_reason(pari, external, normalize, repair, team_confidence) is None
