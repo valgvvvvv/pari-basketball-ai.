@@ -63,7 +63,7 @@ class ReadinessTests(unittest.TestCase):
               'league':'Brazil U23 Women','start_time':1795730400,
               'period_count':4,'period_length_seconds':600}
         ext={'home':'AD Santo Andre U23 Women','away':'Ladies U23 (W)',
-             'league':'Serbia U23 Women','start_time':1795730400,
+             'league':'EuroLeague Women','start_time':1795730400,
              'period_count':4,'period_length_seconds':600}
         self.assertIsNone(match_context_rejection_reason(pari,ext,team_confidence=1.0))
         self.assertEqual(match_context_rejection_reason(pari,ext,team_confidence=0.81),'competition_mismatch')
