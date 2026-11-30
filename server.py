@@ -859,7 +859,7 @@ def normalize_match_text(value):
         "ф":"f","х":"h","ц":"ts","ч":"ch","ш":"sh","щ":"shch",
         "ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya"
     }))
-    value = re.sub(r"\b(bc|basket|basketball|club|team|bk|kk|women|woman|female|ladies|girls|w|men|mens|male|m|zh|zhen|zhenshchina|zhenshchiny)\b", " ", value)
+    value = re.sub(r"\b(bc|basket|basketball|club|team|bk|kk|women|woman|female|girls|w|men|mens|male|m|zh|zhen|zhenshchina|zhenshchiny)\b", " ", value)
     return re.sub(r"[^a-z0-9]+", "", value)
 
 
