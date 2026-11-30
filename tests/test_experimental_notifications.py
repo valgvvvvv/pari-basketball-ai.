@@ -74,11 +74,15 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         self.assertIn("не проверенная вероятность",text)
         self.assertNotIn("Предварительное направление.",text)
 
-    def test_unverified_market_blockers_are_not_sent_as_confident_signals(self):
-        for reason in ["rules","prices","quote","overtime","context","regime","edge"]:
+    def test_unverified_market_is_disclosed_not_silently_dropped(self):
+        for reason in ["rules","prices","quote","context","regime","edge"]:
             row=card(); row["signal"]["reasonCodes"].append(reason)
             row["signal"]["marketReady"]=False
-            self.assertEqual(signals.experimental_cards({"researchCandidates":[row]}),[],reason)
+            selected=signals.experimental_cards({"researchCandidates":[row]})
+            self.assertEqual(len(selected),1,reason)
+            self.assertIn("Предварительный сигнал",signals.message_for(selected[0]))
+        row=card(); row["signal"]["reasonCodes"].append("overtime")
+        self.assertEqual(signals.experimental_cards({"researchCandidates":[row]}),[])
         row=card()
         self.assertEqual(len(signals.experimental_cards({"researchCandidates":[row]})),1)
 
