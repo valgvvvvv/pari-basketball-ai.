@@ -5360,6 +5360,25 @@ def learning_export(after_cursor: int = 0, limit: int = 20000):
                     media_type='application/x-ndjson', headers={'Cache-Control':'no-store'})
 
 
+async def _live_snapshot_collector_loop():
+    """Keep PARI forecasts and Telegram notifications fresh without a browser session."""
+    while True:
+        started = asyncio.get_running_loop().time()
+        try:
+            await _refresh_live_snapshot()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            emit_diagnostic('LIVE_BACKGROUND_COLLECTOR', {'error': type(exc).__name__}, level='warning')
+        elapsed = asyncio.get_running_loop().time() - started
+        await asyncio.sleep(max(1, 10 - elapsed))
+
+
+@app.on_event('startup')
+async def start_live_snapshot_collector():
+    asyncio.create_task(_live_snapshot_collector_loop())
+
+
 @app.on_event('startup')
 async def start_learning_model_refresh():
     asyncio.create_task(learning_service.refresh_loop())
