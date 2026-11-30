@@ -826,6 +826,26 @@ def _sofascore_stat_groups(payload):
     return groups
 
 
+def repair_team_encoding(value):
+    """Repair UTF-8 Cyrillic decoded as CP1251/Latin-1 for provider identity checks."""
+    value = str(value or "")
+    markers = ("Р", "С", "Ð", "Ñ", "вЂ", "â€", "�")
+    for _ in range(3):
+        try:
+            repaired = value.encode("cp1251").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            try:
+                repaired = value.encode("latin1").decode("utf-8")
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                break
+        before = sum(value.count(marker) for marker in markers)
+        after = sum(repaired.count(marker) for marker in markers)
+        if repaired == value or after >= before:
+            break
+        value = repaired
+    return value
+
+
 async def _enrich_with_sofascore_live(events):
     """Enrich PARI rows with independently sourced live score/period/clock.
     Only high-confidence, one-to-one team-name matches are accepted.
@@ -3583,6 +3603,8 @@ async def _refresh_live_enrichment_background(events_snapshot):
                 "sofascore_live_events": diagnostics.get("sofascore_live_events", 0),
                 "sofascore_errors": (diagnostics.get("sofascore_errors") or [])[:5],
                 "sportscore_errors": (sportscore_diag.get("sportscore_errors") or [])[:5],
+                "sportscore_error_detail": sportscore_diag.get("error_detail"),
+                "sportscore_traceback_tail": str(sportscore_diag.get("traceback") or "")[-1200:],
                 "sportscore_endpoint_diagnostics": (sportscore_diag.get("sportscore_endpoint_diagnostics") or [])[:6],
                 "sofascore_candidate_samples": [
                     {k: row.get(k) for k in ("pari_match", "best_external_match", "best_confidence",
