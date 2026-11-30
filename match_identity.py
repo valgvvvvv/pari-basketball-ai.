@@ -92,10 +92,10 @@ def _competition_key(value: Any, normalize: Callable[[Any], str] | None = None,
     return key
 
 
-def match_context_compatible(pari: dict, external: dict,
-                             normalize: Callable[[Any], str] | None = None,
-                             repair: Callable[[Any], str] | None = None) -> bool:
-    """Require compatible event context in addition to a two-team name match."""
+def match_context_rejection_reason(pari: dict, external: dict,
+                                    normalize: Callable[[Any], str] | None = None,
+                                    repair: Callable[[Any], str] | None = None) -> str | None:
+    """Return the exact conservative context rejection reason, or None if compatible."""
     pari = pari if isinstance(pari, dict) else {}
     external = external if isinstance(external, dict) else {}
     pari_league = pari.get("league") or pari.get("competitionName") or pari.get("sport_name")
@@ -103,33 +103,33 @@ def match_context_compatible(pari: dict, external: dict,
     pg = _gender(pari.get("team1"), pari.get("team2"), pari_league, pari.get("sport_name"))
     eg = _gender(external.get("home"), external.get("away"), ext_league, external.get("status"))
     if (pg == "women") != (eg == "women"):
-        return False
+        return "gender_not_confirmed_or_mismatch"
     if pg != "unknown" and eg != "unknown" and pg != eg:
-        return False
+        return "gender_mismatch"
     pa = _age(pari_league, pari.get("team1"), pari.get("team2"))
     ea = _age(ext_league, external.get("home"), external.get("away"))
     if pa != ea and (pa != "senior_or_unknown" or ea != "senior_or_unknown"):
-        return False
+        return "age_group_mismatch"
     pari_live = pari.get("external_live") if isinstance(pari.get("external_live"), dict) else {}
     pari_length = pari.get("period_length_seconds") or pari_live.get("period_length_seconds")
     ext_length = external.get("period_length_seconds")
     try:
         if pari_length and ext_length and int(pari_length) != int(ext_length):
-            return False
+            return "period_length_mismatch"
     except (TypeError, ValueError, OverflowError):
-        return False
+        return "invalid_period_length"
     pari_count = pari.get("period_count") or pari_live.get("period_count")
     ext_count = external.get("period_count")
     try:
         if pari_count and ext_count and int(pari_count) != int(ext_count):
-            return False
+            return "period_count_mismatch"
     except (TypeError, ValueError, OverflowError):
-        return False
+        return "invalid_period_count"
     pts = _timestamp(pari.get("start_time") or pari.get("startTime"))
     ets = _timestamp(external.get("start_time") or external.get("startTimestamp"))
     same_fixture_window = pts is not None and ets is not None and abs(pts - ets) <= 36 * 3600
     if pts is not None and ets is not None and not same_fixture_window:
-        return False
+        return "start_time_outside_36h"
     if pari_league and ext_league:
         a = _competition_key(pari_league, normalize, repair)
         b = _competition_key(ext_league, normalize, repair)
@@ -137,5 +137,16 @@ def match_context_compatible(pari: dict, external: dict,
         overlap = len(ta & tb) / max(1, min(len(ta), len(tb)))
         similarity = SequenceMatcher(None, a, b).ratio() if a and b else 0.0
         suffix_match = len(min(a, b, key=len)) >= 3 and (a.endswith(b) or b.endswith(a))
-        return overlap >= 0.5 or similarity >= 0.45 or suffix_match
-    return same_fixture_window
+        if overlap >= 0.5 or similarity >= 0.45 or suffix_match:
+            return None
+        return "competition_mismatch"
+    if same_fixture_window:
+        return None
+    return "competition_and_fixture_time_insufficient"
+
+
+def match_context_compatible(pari: dict, external: dict,
+                             normalize: Callable[[Any], str] | None = None,
+                             repair: Callable[[Any], str] | None = None) -> bool:
+    """Require compatible event context in addition to a two-team name match."""
+    return match_context_rejection_reason(pari, external, normalize, repair) is None
