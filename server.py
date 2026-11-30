@@ -2282,6 +2282,7 @@ async def _enrich_with_sofascore_live(events):
         "statistics_errors": stats_errors[:12],
         "sofascore_errors": errors[:8],
         "statistics_fields_total": sum(len(event.get("external_statistics") or []) for event in events),
+        "sofascore_live_events": len(live_rows),
         "unmatched_pari": sum(1 for event in events if not event.get("external_live")),
         "ambiguous": ambiguous,
         "match_diagnostics": match_diagnostics[:30],
@@ -3579,6 +3580,10 @@ async def _refresh_live_enrichment_background(events_snapshot):
                 "missing_metrics_by_event": missing_counts,
                 "sofascore_rejections": rejection_counts(diagnostics.get("match_diagnostics")),
                 "sofascore_context_rejections": rejection_counts(diagnostics.get("match_diagnostics"), "context_rejection"),
+                "sofascore_live_events": diagnostics.get("sofascore_live_events", 0),
+                "sofascore_errors": (diagnostics.get("sofascore_errors") or [])[:5],
+                "sportscore_errors": (sportscore_diag.get("sportscore_errors") or [])[:5],
+                "sportscore_endpoint_diagnostics": (sportscore_diag.get("sportscore_endpoint_diagnostics") or [])[:6],
                 "sofascore_candidate_samples": [
                     {k: row.get(k) for k in ("pari_match", "best_external_match", "best_confidence",
                                              "context_rejection", "rejection_reason")}
