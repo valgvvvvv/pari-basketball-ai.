@@ -889,8 +889,8 @@ def normalize_competition_text(value):
         "evropa":"european", "chm":"world", "otborochnyy":"qualifiers",
         "otborochnyj":"qualifiers", "otborochnyi":"qualifiers",
         "turnir":"qualifiers", "zhenshchiny":"women", "zhenshchina":"women",
-        "zhenshch":"women", "zhen":"women", "zh":"women",
-        "muzhchiny":"men", "muzhchina":"men", "muzh":"men"
+        "zhenshch":"women", "zhen":"women", "zh":"women", "w":"women",
+        "muzhchiny":"men", "muzhchina":"men", "muzh":"men", "m":"men"
     }
     for source, target in aliases.items():
         value = re.sub(rf"\b{re.escape(source)}\b", target, value)
