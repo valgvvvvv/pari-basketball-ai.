@@ -52,6 +52,14 @@ class ReadinessTests(unittest.TestCase):
     def test_mascot_alone_is_not_a_team_identity(self):
         self.assertNotIn('cougars',espn_college.aliases({'name':'Cougars','location':'Washington State'}))
 
+    def test_pari_ssis_identity_rejection_reasons_are_explicit(self):
+        event={'id':'42','start_time':1795730400,'raw':{'team1Id':'10','team2Id':'20'}}
+        payload={'eventId':'42','sport':'3','startTime':'1795730400',
+                 'participants':[{'id':'10'},{'id':'20'}]}
+        self.assertEqual(pari_ssis.participant_identity_reason(payload,event),'identity_confirmed')
+        self.assertEqual(pari_ssis.participant_identity_reason({**payload,'startTime':'1795730401'},event),'start_time_mismatch')
+        self.assertEqual(pari_ssis.participant_identity_reason({**payload,'participants':[{'id':'10'},{'id':'99'}]},event),'participant_ids_mismatch')
+
     def test_gender_requires_both_sources_and_ncaa_homoglyphs_are_canonical(self):
         pari={'team1':'A (ж)','team2':'B (ж)','league':'США. Женщины. NCAA','start_time':1795730400,'period_count':4,'period_length_seconds':600}
         other={'home':'A','away':'B','league':'NCAA women','start_time':1795730400,'period_count':4,'period_length_seconds':600}
