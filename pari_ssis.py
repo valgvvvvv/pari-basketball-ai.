@@ -22,6 +22,27 @@ def body(payload):
     return payload.get('response', {}) if isinstance(payload, dict) and payload.get('result') == 'OK' else {}
 
 
+def participant_identity_reason(data, event):
+    """Explain strict PARI event/participant identity rejection without relaxing it."""
+    if str(data.get('eventId')) != str(event.get('id')):
+        return 'event_id_mismatch'
+    if str(data.get('sport')) != '3':
+        return 'sport_not_basketball'
+    if str(data.get('startTime')) != str(event.get('start_time')):
+        return 'start_time_mismatch'
+    raw = event.get('raw') or {}
+    ids = [str(raw.get('team1Id') or ''), str(raw.get('team2Id') or '')]
+    rows = data.get('participants') or []
+    if not all(ids) or ids[0] == ids[1]:
+        return 'native_participant_ids_missing_or_duplicate'
+    if len(rows) != 2:
+        return 'participant_count_not_two'
+    index = {str(p.get('id')): p for p in rows if isinstance(p, dict)}
+    if set(index) != set(ids):
+        return 'participant_ids_mismatch'
+    return 'identity_confirmed'
+
+
 def participants(data, event):
     """Only the exact PARI event, start and two native participant IDs qualify."""
     if str(data.get('eventId')) != str(event.get('id')) or str(data.get('sport')) != '3':
@@ -161,9 +182,10 @@ def parse_review(payload, event, observed_at):
 async def enrich(events):
     """Bounded rotation: native statistics first; history cached independently."""
     global _CURSOR
-    eligible = [e for e in events if e.get('id') and (e.get('raw') or {}).get('team1Id')]
+    eligible = [e for e in events if e.get('id') and (e.get('raw') or {}).get('team1Id') and (e.get('raw') or {}).get('team2Id')]
+    skipped_missing_ids = sum(1 for e in events if not (e.get('raw') or {}).get('team1Id') or not (e.get('raw') or {}).get('team2Id'))
     if not eligible:
-        return {'matched':0,'errors':[]}
+        return {'matched':0,'errors':[],'eligible':0,'requested':0,'skipped_missing_native_ids':skipped_missing_ids}
     offset = _CURSOR % len(eligible)
     selected = (eligible[offset:]+eligible[:offset])[:24]
     _CURSOR = (offset+len(selected)) % len(eligible)
@@ -182,9 +204,11 @@ async def enrich(events):
                 cached = _REVIEWS.get(identity)
                 if not cached or cached[0] <= time.time():
                     payload = await request('eventReview', {'eventId':event['id']})
+                    review_data = body(payload)
+                    identity_reason = participant_identity_reason(review_data, event)
                     history = parse_review(payload,event,datetime.now(timezone.utc).isoformat())
                     if not history:
-                        event['pari_ssis_diagnostics'] = {'state':'review_unavailable'}
+                        event['pari_ssis_diagnostics'] = {'state':'review_unavailable','identity_reason':identity_reason}
                         return
                     _REVIEWS[identity] = (time.time()+600,history)
                 history = copy.deepcopy(_REVIEWS[identity][1])
@@ -204,4 +228,15 @@ async def enrich(events):
     for key in list(_REVIEWS):
         if _REVIEWS[key][0] <= time.time():
             del _REVIEWS[key]
-    return {'matched':len(matched),'errors':errors[:8], 'requested':len(selected)}
+    states = {}
+    identity_reasons = {}
+    for event in selected:
+        diag = event.get('pari_ssis_diagnostics') or {}
+        state = str(diag.get('state') or ('matched' if event.get('team_history') else 'not_reported'))
+        states[state] = states.get(state, 0) + 1
+        reason = diag.get('identity_reason')
+        if reason:
+            identity_reasons[reason] = identity_reasons.get(reason, 0) + 1
+    return {'matched':len(matched),'errors':errors[:8], 'eligible':len(eligible),
+            'requested':len(selected), 'skipped_missing_native_ids':skipped_missing_ids,
+            'states':states, 'identity_rejections':identity_reasons}
