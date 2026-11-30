@@ -107,6 +107,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.lock = patch.object(server_signals, 'LOCK', asyncio.Lock())
         self.lock.start()
         server_signals.RETRY_AT.clear()
+        server_signals.STATUS['checkpoint_ready'] = True
         self.send = patch.object(server_signals, 'say', new_callable=AsyncMock)
         self.say = self.send.start()
         self.say.return_value = {'message_id': 42}
