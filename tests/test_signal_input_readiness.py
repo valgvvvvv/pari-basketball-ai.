@@ -52,6 +52,18 @@ class ReadinessTests(unittest.TestCase):
     def test_mascot_alone_is_not_a_team_identity(self):
         self.assertNotIn('cougars',espn_college.aliases({'name':'Cougars','location':'Washington State'}))
 
+    def test_match_context_rejection_reason_identifies_exact_mismatch(self):
+        pari={'team1':'A','team2':'B','league':'NCAA Women','start_time':1795730400,
+              'period_count':4,'period_length_seconds':600}
+        ext={'home':'A','away':'B','league':'NCAA Men','start_time':1795730400,
+             'period_count':4,'period_length_seconds':600}
+        from match_identity import match_context_rejection_reason
+        self.assertEqual(match_context_rejection_reason(pari,ext),'gender_not_confirmed_or_mismatch')
+        ext['league']='NCAA Women';ext['period_length_seconds']=720
+        self.assertEqual(match_context_rejection_reason(pari,ext),'period_length_mismatch')
+        ext['period_length_seconds']=600;ext['start_time']=pari['start_time']+2*86400
+        self.assertEqual(match_context_rejection_reason(pari,ext),'start_time_outside_36h')
+
     def test_pari_ssis_identity_rejection_reasons_are_explicit(self):
         event={'id':'42','start_time':1795730400,'raw':{'team1Id':'10','team2Id':'20'}}
         payload={'eventId':'42','sport':'3','startTime':'1795730400',
