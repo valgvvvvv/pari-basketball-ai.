@@ -1796,6 +1796,8 @@ async def _enrich_with_sofascore_live(events):
                     "external_score": best[1]["score"] if best else None,
                     "external_period": best[1]["period"] if best else None,
                     "external_clock": best[1]["clock"] if best else None,
+                    "context_rejection": external_match_context_rejection_reason(
+                        pari, best[1], norm, repair_team_encoding) if best else "no_external_candidate",
                     "applied": False,
                     "rejection_reason": None,
                 }
@@ -3612,6 +3614,10 @@ async def _refresh_live_enrichment_background(events_snapshot):
                     for row in (diagnostics.get("match_diagnostics") or [])[:5]
                 ],
                 "sportscore_rejections": rejection_counts(sportscore_diag.get("match_diagnostics")),
+                "sportscore_context_rejections": rejection_counts(sportscore_diag.get("match_diagnostics"), "context_rejection"),
+                "sportscore_match_diagnostics": (sportscore_diag.get("match_diagnostics") or [])[:5],
+                "sportscore_live_match_samples": (sportscore_diag.get("sportscore_live_match_samples") or [])[:5],
+                "sportscore_detail_diagnostics": (sportscore_diag.get("sportscore_detail_diagnostics") or [])[:5],
                 "sportscore_live_events": sportscore_diag.get("live_events", 0),
                 "sportscore_matched": sportscore_diag.get("matched", 0),
                 "sportscore_detail_targets": sportscore_diag.get("sportscore_detail_targets", 0),
