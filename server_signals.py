@@ -145,22 +145,22 @@ def calculation_direction_cards(result):
         if (isinstance(probability, bool) or not isinstance(probability, (int, float)) or
                 not math.isfinite(probability) or not .65 <= probability <= 1):
             continue
-        grouped.setdefault(target, []).append(row)
+        event = row.get('source_event_snapshot') or {}
+        event_id = str(row.get('event_id') or event.get('id') or '')
+        if event_id:
+            grouped.setdefault((event_id, target), []).append(row)
     selected = []
-    checked_at = result.get('checked_at_utc') or datetime.now(timezone.utc).isoformat()
-    try:
-        expires = datetime.fromisoformat(checked_at.replace('Z', '+00:00')).timestamp()*1000 + 90000
-    except Exception:
-        expires = time.time()*1000 + 90000
-    for target, rows in grouped.items():
+    for (event_id, target), rows in grouped.items():
         rows.sort(key=lambda row: float(row['decision'].get('line', 0)))
         row = rows[(len(rows)-1)//2]
         signal = dict(row['decision'])
         event = row.get('source_event_snapshot') or {}
-        event_id = str(row.get('event_id') or event.get('id') or '')
-        if not event_id:
-            continue
         prediction = row.get('prediction') or {}
+        checked_at = row.get('captured_at_utc') or event.get('feed_checked_at_utc')
+        try:
+            expires = datetime.fromisoformat(str(checked_at).replace('Z', '+00:00')).timestamp()*1000 + 90000
+        except Exception:
+            expires = time.time()*1000 + 90000
         score = prediction.get('score') or []
         context = ' · '.join(str(value) for value in (
             event.get('league') or '',
