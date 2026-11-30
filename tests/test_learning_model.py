@@ -109,7 +109,8 @@ class LearningTests(unittest.TestCase):
 
     def test_shadow_never_becomes_priority_or_retroactive_prediction(self):
         now = datetime.now(timezone.utc).isoformat()
-        with patch.object(service, 'ARTIFACT', lm.train(self.rows())):
+        with patch.object(service, 'ARTIFACT', lm.train(self.rows())), \
+             patch.object(service, 'model_quality_rejection', return_value=None):
             p = service.predict(self.event(), 'match', now)
             self.assertEqual(p['status'], 'shadow')
             self.assertFalse(p['priority']); self.assertFalse(p['calibrated'])
@@ -168,7 +169,8 @@ class LearningTests(unittest.TestCase):
                     e=dict(id='foreign',league='Unseen league',sport_id='foreign',period_count=count,period_length_seconds=length,
                            period=period,clock=f'{left//60:02}:{left%60:02}',score=score,period_scores=previous+[current],timer_semantics_verified=True)
                     for target in ('match','period'):
-                        p=service.predict(e,target,now)
+                        with patch.object(service, 'model_quality_rejection', return_value=None):
+                            p=service.predict(e,target,now)
                         self.assertEqual(p['status'],'shadow',(length,count,period,elapsed,target,p.get('reason')))
                         self.assertEqual(p['model_scope'],'universal_transfer')
                         self.assertFalse(p['priority']);self.assertFalse(p['calibrated'])
@@ -179,12 +181,14 @@ class LearningTests(unittest.TestCase):
         e=dict(id='early',sport_id='19166',period_count=2,period_length_seconds=1200,period=1,
                clock='19:00',score=[3,2],period_scores=[[3,2]],timer_semantics_verified=True)
         p=service.predict(e,'match',datetime.now(timezone.utc).isoformat())
-        self.assertEqual(p['status'],'shadow');self.assertEqual(p['profile'],'universal')
+        self.assertEqual(p['status'],'waiting')
+        self.assertEqual(p.get('quality_gate'),'blocked')
         self.assertFalse(p['priority'])
 
     def test_universal_does_not_fabricate_period_score_or_missing_clock(self):
         now=datetime.now(timezone.utc).isoformat();e=self.event();e.update(sport_id='foreign',period_scores=[])
-        self.assertEqual(service.predict(e,'match',now)['status'],'shadow')
+        with patch.object(service, 'model_quality_rejection', return_value=None):
+            self.assertEqual(service.predict(e,'match',now)['status'],'shadow')
         self.assertEqual(service.predict(e,'period',now)['status'],'waiting')
         for change in (dict(clock=None),dict(timer_semantics_verified=False),dict(score_conflict=True),dict(score=None)):
             self.assertEqual(service.predict({**e,**change},'match',now)['status'],'waiting')
@@ -201,9 +205,10 @@ class LearningTests(unittest.TestCase):
     def test_learning_export_paginates_without_duplicate_residual_payloads(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LEARNING_STATE_PATH':tmp+'/l.sqlite3'}):
             now=datetime.now(timezone.utc).isoformat()
-            for i in range(3):
-                e=self.event();e['id']='game'+str(i)
-                service.observe(e,now,{'match':service.predict(e,'match',now)})
+            with patch.object(service, 'model_quality_rejection', return_value=None):
+                for i in range(3):
+                    e=self.event();e['id']='game'+str(i)
+                    service.observe(e,now,{'match':service.predict(e,'match',now)})
             first=service.export(limit=1)
             rest=service.export(after_cursor=first[0]['capture_cursor'],limit=2)
             self.assertEqual(len(first+rest),3)
@@ -217,25 +222,25 @@ if __name__ == '__main__':
 
 class LearningServiceQualityTests(unittest.TestCase):
     def test_rejects_universal_match_with_high_holdout_error_and_bias(self):
-        reason = learning_service.model_quality_rejection(
+        reason = service.model_quality_rejection(
             {"report": {"games": 132, "mae": 12.49, "bias": 8.59}}, "match")
         self.assertIn("не допущена", reason)
         self.assertIn("12.49", reason)
 
     def test_allows_4x10_match_cohort_with_acceptable_holdout_metrics(self):
-        self.assertIsNone(learning_service.model_quality_rejection(
+        self.assertIsNone(service.model_quality_rejection(
             {"report": {"games": 37, "mae": 7.77, "bias": 0.71}}, "match"))
 
     def test_requires_minimum_independent_holdout_sample(self):
-        reason = learning_service.model_quality_rejection(
+        reason = service.model_quality_rejection(
             {"report": {"games": 12, "mae": 4.0, "bias": 0.1}}, "match")
         self.assertIn("независимой контрольной", reason)
 
     def test_period_model_has_separate_error_threshold(self):
-        reason = learning_service.model_quality_rejection(
+        reason = service.model_quality_rejection(
             {"report": {"games": 30, "mae": 6.38, "bias": 2.97}}, "period")
         self.assertIn("не допущена", reason)
-        self.assertIsNone(learning_service.model_quality_rejection(
+        self.assertIsNone(service.model_quality_rejection(
             {"report": {"games": 30, "mae": 5.48, "bias": 2.52}}, "period"))
 
 
