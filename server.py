@@ -846,6 +846,66 @@ def repair_team_encoding(value):
     return value
 
 
+def normalize_match_text(value):
+    """Normalize multilingual team/competition labels before conservative matching."""
+    import unicodedata
+    value = repair_team_encoding(value)
+    value = unicodedata.normalize("NFKD", value.casefold())
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = value.translate(str.maketrans({
+        "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e",
+        "ж":"zh","з":"z","и":"i","й":"j","к":"k","л":"l","м":"m",
+        "н":"n","о":"o","п":"p","р":"r","с":"s","т":"t","у":"u",
+        "ф":"f","х":"h","ц":"ts","ч":"ch","ш":"sh","щ":"shch",
+        "ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya"
+    }))
+    value = re.sub(r"\\b(bc|basket|basketball|club|team|bk|kk|women|woman|female|ladies|girls|w|men|mens|male|m|zh|zhen|zhenshchina|zhenshchiny)\\b", " ", value)
+    return re.sub(r"[^a-z0-9]+", "", value)
+
+
+def team_name_score(a, b):
+    """Compare two team names using conservative transliteration and known aliases."""
+    from difflib import SequenceMatcher
+    aliases = {
+        "hyuston":"houston", "vashington":"washington", "nyuyork":"newyork",
+        "losandzheles":"losangeles", "sanfrantsisko":"sanfrancisco",
+        "lajons":"lions", "perpechual":"perpetual",
+        "univperpechualhelpsistemdaltas":"uphsdaltas",
+        "frantsiya":"france", "shvetsiya":"sweden", "germaniya":"germany",
+        "ispaniya":"spain", "italiya":"italy", "serbiya":"serbia",
+        "litva":"lithuania", "latviya":"latvia", "estoniya":"estonia",
+        "finlyandiya":"finland", "sloveniya":"slovenia", "chehiya":"czechia",
+        "gretsiya":"greece", "turetsiya":"turkey", "polsha":"poland",
+        "ukraina":"ukraine", "rossiya":"russia", "avstraliya":"australia",
+        "yaponiya":"japan", "kitay":"china", "braziliya":"brazil",
+        "kanada":"canada", "ssha":"usa", "niderlandy":"netherlands",
+        "belgiya":"belgium", "portugaliya":"portugal", "irlandiya":"ireland",
+        "shveytsariya":"switzerland", "norvegiya":"norway", "daniya":"denmark",
+        "avstriya":"austria", "vengriya":"hungary", "rumyniya":"romania",
+        "bolgariya":"bulgaria", "dinamo":"dynamo", "sanzhose":"sanjose",
+        "santuandre":"santoandre", "ledies":"ladies", "atletiko":"atletico",
+        "adsantoandre":"santoandre"
+    }
+    def variants(value):
+        base = normalize_match_text(value)
+        values = {base} if base else set()
+        for source, target in aliases.items():
+            if source in base:
+                values.add(base.replace(source, target))
+        return values
+    aa_values, bb_values = variants(a), variants(b)
+    if not aa_values or not bb_values:
+        return 0.0
+    score = max(SequenceMatcher(None, aa, bb).ratio()
+                for aa in aa_values for bb in bb_values)
+    for aa in aa_values:
+        for bb in bb_values:
+            shorter, longer = (aa, bb) if len(aa) <= len(bb) else (bb, aa)
+            if len(shorter) >= 4 and shorter in longer:
+                score = max(score, 0.90)
+    return score
+
+
 async def _enrich_with_sofascore_live(events):
     """Enrich PARI rows with independently sourced live score/period/clock.
     Only high-confidence, one-to-one team-name matches are accepted.
@@ -853,58 +913,8 @@ async def _enrich_with_sofascore_live(events):
     import unicodedata
     from difflib import SequenceMatcher
 
-    def norm(value):
-        value = str(value or "")
-        # Repair PARI's UTF-8-as-CP1251 mojibake before transliteration.
-        for _ in range(3):
-            try:
-                repaired = value.encode("cp1251").decode("utf-8")
-            except (UnicodeEncodeError, UnicodeDecodeError):
-                break
-            bad_before = sum(value.count(ch) for ch in ("Р", "С", "Ð", "Ñ", "�"))
-            bad_after = sum(repaired.count(ch) for ch in ("Р", "С", "Ð", "Ñ", "�"))
-            if repaired == value or bad_after >= bad_before:
-                break
-            value = repaired
-        value = unicodedata.normalize("NFKD", value.casefold())
-        value = "".join(ch for ch in value if not unicodedata.combining(ch))
-        cyrillic_to_latin = str.maketrans({
-            "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e",
-            "ж":"zh","з":"z","и":"i","й":"j","к":"k","л":"l","м":"m",
-            "н":"n","о":"o","п":"p","р":"r","с":"s","т":"t","у":"u",
-            "ф":"f","х":"h","ц":"ts","ч":"ch","ш":"sh","щ":"shch",
-            "ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya"
-        })
-        value = value.translate(cyrillic_to_latin)
-        value = re.sub(r"\b(bc|basket|basketball|club|team|bk|kk|women|w)\b", " ", value)
-        return re.sub(r"[^a-z0-9]+", "", value)
-
-    def team_score(a, b):
-        def variants(value):
-            base = norm(value)
-            values = {base} if base else set()
-            aliases = {
-                "hyuston": "houston", "vashington": "washington",
-                "nyuyork": "newyork", "losandzheles": "losangeles",
-                "sanfrantsisko": "sanfrancisco",
-                "lajons": "lions", "perpechual": "perpetual",
-                "univperpechualhelpsistemd alta".replace(" ", ""): "uphsdaltas",
-            }
-            for source, target in aliases.items():
-                if source in base:
-                    values.add(base.replace(source, target))
-            return values
-        aa_values, bb_values = variants(a), variants(b)
-        if not aa_values or not bb_values:
-            return 0.0
-        score = max(SequenceMatcher(None, aa, bb).ratio()
-                    for aa in aa_values for bb in bb_values)
-        for aa in aa_values:
-            for bb in bb_values:
-                shorter, longer = (aa, bb) if len(aa) <= len(bb) else (bb, aa)
-                if len(shorter) >= 4 and shorter in longer:
-                    score = max(score, 0.90)
-        return score
+    norm = normalize_match_text
+    team_score = team_name_score
 
     def pair_score(a, b, x, y):
         # Both teams must independently match; averaging can hide a wrong opponent.
@@ -1787,7 +1797,7 @@ async def _enrich_with_sofascore_live(events):
                      for row in external_rows),
                     key=lambda x: x[0], reverse=True,
                 )
-                ranked = [candidate for candidate in all_ranked if external_match_context_compatible(pari, candidate[1], norm, repair_team_encoding)]
+                ranked = [candidate for candidate in all_ranked if external_match_context_compatible(pari, candidate[1], norm, repair_team_encoding, team_confidence=candidate[0])]
                 best = ranked[0] if ranked else (all_ranked[0] if all_ranked else None)
                 diagnostic = {
                     "pari_match": str(pari.get("team1") or "") + " — " + str(pari.get("team2") or ""),
