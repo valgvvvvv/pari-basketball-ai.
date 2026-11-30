@@ -2023,22 +2023,27 @@ async def _enrich_with_sofascore_live(events):
         )
         ranked = [candidate for candidate in all_ranked if match_context_compatible(pari, candidate[1])]
         best = ranked[0] if ranked else (all_ranked[0] if all_ranked else None)
-        match_diagnostics.append({
+        diagnostic = {
             "pari_match": str(pari.get("team1") or "") + " — " + str(pari.get("team2") or ""),
-            "best_external_match": (ranked[0][1]["home"] + " — " + ranked[0][1]["away"]) if ranked else None,
-            "best_confidence": round(ranked[0][0], 3) if ranked else None,
-            "external_score": ranked[0][1]["score"] if ranked else None,
-            "external_period": ranked[0][1]["period"] if ranked else None,
-            "external_clock": ranked[0][1]["clock"] if ranked else None,
-        })
+            # Keep the best name candidate visible even when context validation rejects it.
+            "best_external_match": (best[1]["home"] + " — " + best[1]["away"]) if best else None,
+            "best_confidence": round(best[0], 3) if best else None,
+            "external_score": best[1]["score"] if best else None,
+            "external_period": best[1]["period"] if best else None,
+            "external_clock": best[1]["clock"] if best else None,
+            "applied": False,
+            "rejection_reason": None,
+        }
+        match_diagnostics.append(diagnostic)
         if not ranked:
-            if match_diagnostics:
-                match_diagnostics[-1]["rejection_reason"] = "competition_date_gender_or_format_not_confirmed"
+            diagnostic["rejection_reason"] = "competition_date_gender_or_format_not_confirmed"
             continue
         if ranked[0][0] < 0.86:
+            diagnostic["rejection_reason"] = "team_name_confidence_below_0_86"
             continue
         if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < 0.07:
             ambiguous += 1
+            diagnostic["rejection_reason"] = "ambiguous_external_candidates"
             continue
         score, row = ranked[0]
         # Keep the score orientation aligned with PARI's team1/team2 order.
@@ -2049,8 +2054,10 @@ async def _enrich_with_sofascore_live(events):
         pari_order_score = row["score"] if direct >= reverse else [row["score"][1], row["score"][0]]
         # A single SofaScore event must not be assigned to multiple PARI matches.
         if row.get("_used"):
+            diagnostic["rejection_reason"] = "external_event_already_assigned"
             continue
         row["_used"] = True
+        diagnostic["applied"] = True
         pari["external_live"] = {
             "source": "SofaScore",
             "event_id": row["id"],
