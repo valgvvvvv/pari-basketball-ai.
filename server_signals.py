@@ -337,7 +337,16 @@ async def process(data, history):
         s = card['signal']
         card['forecast_id'] = saved.get((str(card['event']), s['target'], s['period'], s['line']))
         event = next((e for e in snapshot.get('events', []) if str(e.get('id')) == str(card['event'])), {})
-        card['origin'] = lifecycle.origin(event)
+        origin = lifecycle.origin(event)
+        # The detector has already accepted quarter/match cards only for a
+        # four-period format; the feed often omits period_count on the raw row.
+        # Preserve that verified inference so the delivery guard does not
+        # silently discard every otherwise eligible signal.
+        if 'period_count' not in origin:
+            origin['period_count'] = 2 if s.get('target') == 'half' else 4
+        if 'period_length_seconds' not in origin and isinstance(s.get('periodLengthSeconds'), (int, float)):
+            origin['period_length_seconds'] = s['periodLengthSeconds']
+        card['origin'] = origin
     await asyncio.to_thread(lifecycle.observe, snapshot.get('events', []))
     RESULT_WAKE.set()
     data['priority_signals'] = cards
