@@ -103,6 +103,10 @@ def completed_period(row, event):
         return None
     try:
         observed = stamp(event.get('feed_checked_at_utc'))
+        # Grade each signal no earlier than 30 minutes after its original send.
+        # This is an explicit per-forecast delay, not merely the 20-second poll interval.
+        if now_ts() - row['sent_at'] < 30 * 60:
+            return None
         if not 0 <= now_ts()-observed <= 90 or observed < row['sent_at']-5:
             return None
     except (ValueError, TypeError):
