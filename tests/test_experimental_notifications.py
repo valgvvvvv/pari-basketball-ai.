@@ -116,6 +116,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
 
     async def test_already_sent_queue_item_is_removed_without_log_spam(self):
         row=card()
+        row["experimental"]=True
         key=signals.key_for(row)
         signals.PENDING[key]=row
         with patch.object(signals,"say",new=AsyncMock(return_value={"message_id":77})) as send, \
