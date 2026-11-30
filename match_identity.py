@@ -144,6 +144,16 @@ def match_context_rejection_reason(pari: dict, external: dict,
         # A high-confidence two-team match within the same fixture window may
         # legitimately carry a different provider competition label. Gender,
         # age and known period-format conflicts were rejected above.
+        external_score = external.get("score")
+        has_live_score = (
+            isinstance(external_score, (list, tuple)) and len(external_score) >= 2
+            and external_score[0] is not None and external_score[1] is not None
+        ) or (external.get("home_score") is not None and external.get("away_score") is not None)
+        if (isinstance(team_confidence, (int, float)) and not isinstance(team_confidence, bool)
+                and has_live_score and team_confidence >= 0.98):
+            # Exact two-team identity plus an actual live score can overcome
+            # provider-specific competition naming, even if kickoff is omitted.
+            return None
         if (same_fixture_window and isinstance(team_confidence, (int, float))
                 and not isinstance(team_confidence, bool) and team_confidence >= 0.82):
             return None
