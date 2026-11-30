@@ -16,6 +16,15 @@ LAST_UPDATE = None
 UPDATE_ERROR = None
 
 
+def release_asset_url(asset):
+    """Use GitHub's API asset endpoint; browser URLs can fail on the repository's trailing dot."""
+    prefix = 'https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/assets/'
+    url = asset.get('url') if isinstance(asset, dict) else None
+    if not isinstance(url, str) or not url.startswith(prefix) or not url[len(prefix):].isdigit():
+        raise ValueError('Unexpected model asset URL')
+    return url
+
+
 def artifact():
     global ARTIFACT
     if ARTIFACT is None:
@@ -265,6 +274,7 @@ async def refresh_loop():
     import asyncio
     import httpx
     while True:
+        phase = 'release_metadata'
         try:
             async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
                 response = await client.get('https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/tags/learning-models', headers={'Accept':'application/vnd.github+json'})
@@ -278,11 +288,10 @@ async def refresh_loop():
                 assets = [r for r in response.json().get('assets', []) if r.get('name', '').startswith('learning-model-') and r.get('name', '').endswith('.json') and r.get('size', 0) <= 2_000_000]
                 if assets:
                     latest = max(assets, key=lambda r: r['created_at'])
-                    url = latest['browser_download_url']
-                    if not url.startswith('https://github.com/valgvvvvv/pari-basketball-ai./releases/download/learning-models/'):
-                        raise ValueError('Unexpected model asset URL')
+                    url = release_asset_url(latest)
+                    phase = 'asset_download'
                     raw = bytearray()
-                    async with client.stream('GET', url) as result:
+                    async with client.stream('GET', url, headers={'Accept':'application/octet-stream'}) as result:
                         result.raise_for_status()
                         async for chunk in result.aiter_bytes():
                             raw.extend(chunk)
@@ -324,8 +333,13 @@ async def refresh_loop():
                     })
         except (httpx.HTTPError, ValueError, OSError, KeyError, TypeError) as exc:
             UPDATE_ERROR = 'Обновление модели недоступно; используется последняя проверенная версия'
+            response = getattr(exc, 'response', None)
             emit_diagnostic("LEARNING_MODEL_REFRESH", {
-                "model_diagnostics": {"status": "error", "error": type(exc).__name__,
-                                      "fallback_version": artifact().get('version')}
+                "model_diagnostics": {
+                    "status": "error", "error": type(exc).__name__, "phase": phase,
+                    "http_status": getattr(response, 'status_code', None),
+                    "response_hint": str(getattr(response, 'text', '') or '')[:160],
+                    "fallback_version": artifact().get('version')
+                }
             })
         await asyncio.sleep(3600)
