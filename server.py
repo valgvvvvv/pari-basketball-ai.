@@ -3530,6 +3530,44 @@ async def _refresh_live_enrichment_background(events_snapshot):
             "errors": diagnostics.get("statistics_errors", [])[:8],
             "pari_ssis": pari_diagnostics,
         }
+        # Compact per-cycle audit: identify whether failures come from missing native
+        # participant IDs, provider identity matching, or unavailable box-score fields.
+        global _LAST_ENRICHMENT_AUDIT_AT
+        audit_now = time.monotonic()
+        if audit_now - globals().get("_LAST_ENRICHMENT_AUDIT_AT", float("-inf")) >= 60:
+            def count_states(key):
+                counts = {}
+                for item in events_snapshot:
+                    state = str((item.get(key) or {}).get("state") or "not_attempted")
+                    counts[state] = counts.get(state, 0) + 1
+                return counts
+            missing_counts = {}
+            for item in events_snapshot:
+                for metric in (item.get("statistics_quality") or {}).get("missing_metrics", []):
+                    missing_counts[metric] = missing_counts.get(metric, 0) + 1
+            def rejection_counts(rows):
+                counts = {}
+                for row in rows if isinstance(rows, list) else []:
+                    reason = str(row.get("rejection_reason") or "accepted")
+                    counts[reason] = counts.get(reason, 0) + 1
+                return counts
+            summary = {
+                "events": len(events_snapshot),
+                "native_ids_present": sum(bool((e.get("raw") or {}).get("team1Id") and (e.get("raw") or {}).get("team2Id")) for e in events_snapshot),
+                "pari_ssis": pari_diagnostics,
+                "pari_ssis_states": count_states("pari_ssis_diagnostics"),
+                "espn_college_states": count_states("espn_college_diagnostics"),
+                "external_live_matches": sum(bool(e.get("external_live")) for e in events_snapshot),
+                "events_with_external_statistics": sum(bool(e.get("external_statistics")) for e in events_snapshot),
+                "missing_metrics_by_event": missing_counts,
+                "sofascore_rejections": rejection_counts(diagnostics.get("match_diagnostics")),
+                "sportscore_rejections": rejection_counts(sportscore_diag.get("match_diagnostics")),
+                "sportscore_live_events": sportscore_diag.get("live_events", 0),
+                "sportscore_matched": sportscore_diag.get("matched", 0),
+                "sportscore_detail_targets": sportscore_diag.get("sportscore_detail_targets", 0),
+            }
+            emit_diagnostic("LIVE_ENRICHMENT_AUDIT", {"enrichment_summary": summary})
+            _LAST_ENRICHMENT_AUDIT_AT = audit_now
     except Exception as exc:
         _LIVE_ENRICHMENT_LAST_STATUS = {
             "status": "error", "checked_at_utc": datetime.now(timezone.utc).isoformat(),
