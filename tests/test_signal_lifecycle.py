@@ -50,8 +50,25 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             Path(str(self.path)+suffix).unlink(missing_ok=True)
 
     def save(self, row=None, number=1, at=None):
+        # Most settlement tests use a forecast that has passed the 30-minute delay.
+        # Tests for the delay itself pass an explicit current timestamp.
+        if at is None:
+            at = life.now_ts() - 30 * 60 - 1
         life.register(row or card(), number, 'Исходный прогноз ТМ 44.5', at)
         return life.rows()[-1]
+
+    def test_signal_is_not_graded_before_30_minutes(self):
+        sent_at = life.now_ts()
+        self.save(at=sent_at)
+        life.observe([event()])
+        self.assertIsNone(life.rows()[0]['result'])
+        checked_at = sent_at + 30 * 60
+        checked_event = event()
+        checked_event['feed_checked_at_utc'] = datetime.fromtimestamp(
+            checked_at, timezone.utc).isoformat()
+        with patch.object(life, 'now_ts', return_value=checked_at):
+            life.observe([checked_event])
+        self.assertEqual(life.rows()[0]['result']['total'], 38)
 
     def test_quarter_is_graded_only_after_that_exact_period_finished(self):
         self.save()
