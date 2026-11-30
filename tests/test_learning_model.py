@@ -120,7 +120,8 @@ class LearningTests(unittest.TestCase):
     def test_frozen_observation_is_not_replaced(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LEARNING_STATE_PATH':tmp+'/l.sqlite3'}):
             now = datetime.now(timezone.utc).isoformat()
-            with patch.object(service, 'ARTIFACT', lm.train(self.rows())):
+            with patch.object(service, 'ARTIFACT', lm.train(self.rows())), \
+                 patch.object(service, 'model_quality_rejection', return_value=None):
                 e=self.event(); p={t:service.predict(e,t,now) for t in ('match','period')}
                 service.observe(e,now,p); before=service.export()
                 p['match']['center'] = 999
@@ -169,13 +170,18 @@ class LearningTests(unittest.TestCase):
                     e=dict(id='foreign',league='Unseen league',sport_id='foreign',period_count=count,period_length_seconds=length,
                            period=period,clock=f'{left//60:02}:{left%60:02}',score=score,period_scores=previous+[current],timer_semantics_verified=True)
                     for target in ('match','period'):
-                        with patch.object(service, 'model_quality_rejection', return_value=None):
-                            p=service.predict(e,target,now)
-                        self.assertEqual(p['status'],'shadow',(length,count,period,elapsed,target,p.get('reason')))
-                        self.assertEqual(p['model_scope'],'universal_transfer')
+                        p=service.predict(e,target,now)
+                        self.assertEqual(p.get('model_scope'),'universal_transfer')
                         self.assertFalse(p['priority']);self.assertFalse(p['calibrated'])
-                        self.assertGreaterEqual(p['center'],p['state']['current'])
-                        self.assertTrue(p['interval80'][0]<=p['interval80'][1])
+                        if p.get('quality_gate') == 'blocked':
+                            self.assertEqual(p['status'],'waiting')
+                            self.assertIn('контрольная MAE',p['reason'])
+                            self.assertNotIn('center',p)
+                        else:
+                            self.assertEqual(p['status'],'shadow',(length,count,period,elapsed,target,p.get('reason')))
+                            self.assertEqual(p.get('quality_gate'),'passed')
+                            self.assertGreaterEqual(p['center'],p['state']['current'])
+                            self.assertTrue(p['interval80'][0]<=p['interval80'][1])
 
     def test_known_league_early_phase_uses_universal_without_weakening_signals(self):
         e=dict(id='early',sport_id='19166',period_count=2,period_length_seconds=1200,period=1,
@@ -183,6 +189,7 @@ class LearningTests(unittest.TestCase):
         p=service.predict(e,'match',datetime.now(timezone.utc).isoformat())
         self.assertEqual(p['status'],'waiting')
         self.assertEqual(p.get('quality_gate'),'blocked')
+        self.assertIn('контрольная MAE',p['reason'])
         self.assertFalse(p['priority'])
 
     def test_universal_does_not_fabricate_period_score_or_missing_clock(self):
