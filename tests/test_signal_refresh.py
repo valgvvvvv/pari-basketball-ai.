@@ -79,3 +79,18 @@ class SharedRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['ok'])
         self.process.assert_not_awaited()
         self.assertEqual(server._PARI_LIVE_CACHE, {})
+
+    async def test_autonomous_collector_refreshes_without_browser_requests(self):
+        started = asyncio.Event()
+        async def collect():
+            started.set()
+            await asyncio.Future()
+        with patch.object(server, '_refresh_live_snapshot', AsyncMock(side_effect=collect)):
+            task = asyncio.create_task(server._live_snapshot_collector_loop())
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
