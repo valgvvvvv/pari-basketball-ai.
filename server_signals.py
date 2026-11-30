@@ -98,7 +98,7 @@ def experimental_cards(result):
     # The site watchlist itself has already checked the live window and input quality.
     # Do not require marketReady here: missing prices/rules/context must be disclosed
     # in the Telegram message, not silently suppress an otherwise robust site signal.
-    blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended'}
+    blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended', 'overtime'}
     candidates = result.get('researchCandidates', [])
     for card in candidates:
         signal = card.get('signal', {})
