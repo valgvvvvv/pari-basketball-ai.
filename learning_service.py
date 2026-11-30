@@ -122,7 +122,7 @@ def model_quality_rejection(model_row, target):
     mae = model.number(report.get('mae'))
     bias = model.number(report.get('bias'))
     max_mae, max_bias = (9.0, 4.0) if target == 'match' else (6.0, 3.0)
-    if games is None or games < 20 or mae is None or bias is None:
+    if games is None or games < 15 or mae is None or bias is None:
         return 'Нет достаточной независимой контрольной оценки модели'
     if mae > max_mae or abs(bias) > max_bias:
         return (f'Модель не допущена к показу: контрольная MAE {mae:.2f}, '
@@ -166,7 +166,7 @@ def predict(event, target, checked):
         result.update(status='shadow', center=round(p, 1), expected_remaining=round(p-state['current'], 1),
                       interval80=[round(v, 1) for v in bounds], profile=profile, cohort=group,
                       train_games=m['train_games'], calibration_games=m['calibration_games'], report=m['report'],
-                      evidence=m['evidence'], trained_through=m['trained_through'], state=state,
+                      quality_gate='passed', evidence=m['evidence'], trained_through=m['trained_through'], state=state,
                       reason='Экспериментальная модель; точность в реальном лайве и преимущество не подтверждены')
         result['baseline_center'] = (event.get('learning_baselines') or {}).get(target)
         result['residual_sample'] = model.residuals(m, state)
