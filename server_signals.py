@@ -417,6 +417,7 @@ async def process(data, history):
         "research_candidates": len(result.get('researchCandidates', [])),
         "selected": len(notifications), "queued": len(notifications),
         "selection": STATUS.get("selection_diagnostics", {}),
+        "detector_diagnostics": result.get("diagnostics", {}),
         "detector_errors": len(result.get("errors", [])),
     })
     # Refresh the queue atomically. Disappeared/replaced lines are not retried
