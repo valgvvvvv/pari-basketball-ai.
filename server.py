@@ -3556,10 +3556,10 @@ async def _refresh_live_enrichment_background(events_snapshot):
             for item in events_snapshot:
                 for metric in (item.get("statistics_quality") or {}).get("missing_metrics", []):
                     missing_counts[metric] = missing_counts.get(metric, 0) + 1
-            def rejection_counts(rows):
+            def rejection_counts(rows, field="rejection_reason"):
                 counts = {}
                 for row in (rows if isinstance(rows, list) else []):
-                    reason = str(row.get("rejection_reason") or "accepted")
+                    reason = str(row.get(field) or "accepted")
                     counts[reason] = counts.get(reason, 0) + 1
                 return counts
             summary = {
@@ -3567,22 +3567,18 @@ async def _refresh_live_enrichment_background(events_snapshot):
                 "native_ids_present": sum(bool((e.get("raw") or {}).get("team1Id") and (e.get("raw") or {}).get("team2Id")) for e in events_snapshot),
                 "pari_ssis": pari_diagnostics,
                 "pari_ssis_states": count_states("pari_ssis_diagnostics"),
+                "pari_ssis_identity_samples": [
+                    {"event_id": str(e.get("id")), "reason": (e.get("pari_ssis_diagnostics") or {}).get("identity_reason"),
+                     "fields": (e.get("pari_ssis_diagnostics") or {}).get("identity_fields")}
+                    for e in events_snapshot
+                    if (e.get("pari_ssis_diagnostics") or {}).get("identity_fields")
+                ][:5],
                 "espn_college_states": count_states("espn_college_diagnostics"),
                 "external_live_matches": sum(bool(e.get("external_live")) for e in events_snapshot),
                 "events_with_external_statistics": sum(bool(e.get("external_statistics")) for e in events_snapshot),
                 "missing_metrics_by_event": missing_counts,
                 "sofascore_rejections": rejection_counts(diagnostics.get("match_diagnostics")),
-                "sofascore_context_rejections": {
-                    str(row.get("context_rejection") or "accepted"): sum(
-                        1 for row in (diagnostics.get("match_diagnostics") or [])
-                        if str(row.get("context_rejection") or "accepted") == str(row.get("context_rejection") or "accepted")
-                    )
-                } if False else {
-                    str(reason): sum(1 for row in (diagnostics.get("match_diagnostics") or [])
-                                     if str(row.get("context_rejection") or "accepted") == str(reason))
-                    for reason in {str(row.get("context_rejection") or "accepted")
-                                   for row in (diagnostics.get("match_diagnostics") or [])}
-                },
+                "sofascore_context_rejections": rejection_counts(diagnostics.get("match_diagnostics"), "context_rejection"),
                 "sofascore_candidate_samples": [
                     {k: row.get(k) for k in ("pari_match", "best_external_match", "best_confidence",
                                              "context_rejection", "rejection_reason")}
