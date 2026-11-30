@@ -208,7 +208,16 @@ async def enrich(events):
                     identity_reason = participant_identity_reason(review_data, event)
                     history = parse_review(payload,event,datetime.now(timezone.utc).isoformat())
                     if not history:
-                        event['pari_ssis_diagnostics'] = {'state':'review_unavailable','identity_reason':identity_reason}
+                        event['pari_ssis_diagnostics'] = {
+                            'state':'review_unavailable','identity_reason':identity_reason,
+                            'identity_fields': {
+                                'requested_event_id': str(event.get('id')),
+                                'response_event_id': review_data.get('eventId'),
+                                'response_event_iid': review_data.get('eventIid'),
+                                'response_sport': review_data.get('sport'),
+                                'response_start_time': review_data.get('startTime'),
+                            }
+                        }
                         return
                     _REVIEWS[identity] = (time.time()+600,history)
                 history = copy.deepcopy(_REVIEWS[identity][1])
