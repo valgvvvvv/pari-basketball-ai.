@@ -114,6 +114,21 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         self.assertIn("не калибрована",signals.message_for(fallback[0]))
         self.assertIn("не уверенный сигнал",signals.message_for(fallback[0]))
 
+    async def test_already_sent_queue_item_is_removed_without_log_spam(self):
+        row=card()
+        key=signals.key_for(row)
+        signals.PENDING[key]=row
+        with patch.object(signals,"say",new=AsyncMock(return_value={"message_id":77})) as send, \
+             patch.object(signals,"emit_diagnostic") as emit:
+            await signals.deliver([row],current_only=True)
+            self.assertEqual(send.await_count,1)
+            signals.PENDING[key]=row
+            await signals.deliver([row],current_only=True)
+            self.assertEqual(send.await_count,1)
+            self.assertNotIn(key,signals.PENDING)
+            self.assertFalse(any(call.args and call.args[0]=="SIGNAL_BOT_DELIVERY"
+                                 for call in emit.call_args_list))
+
     async def test_process_queues_calculation_fallback_with_saved_forecast(self):
         row={"event_id":"1","captured_at_utc":"2026-11-30T07:00:00+00:00",
              "source_event_snapshot":{"id":"1","team1":"Team A","team2":"Team B","period_count":4},
