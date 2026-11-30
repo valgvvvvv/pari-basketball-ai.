@@ -1767,7 +1767,7 @@ async def _enrich_with_sofascore_live(events):
                      for row in external_rows),
                     key=lambda x: x[0], reverse=True,
                 )
-                ranked = [candidate for candidate in all_ranked if external_match_context_compatible(pari, candidate[1], norm, repair_team_encoding)]
+                ranked = [candidate for candidate in all_ranked if external_match_context_compatible(pari, candidate[1], norm)]
                 best = ranked[0] if ranked else (all_ranked[0] if all_ranked else None)
                 diagnostic = {
                     "pari_match": str(pari.get("team1") or "") + " — " + str(pari.get("team2") or ""),
