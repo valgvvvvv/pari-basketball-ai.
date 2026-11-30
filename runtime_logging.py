@@ -63,7 +63,7 @@ def emit_diagnostic(event, payload, *, level=None):
             compact["failed_attempts"] = sum(bool(a.get("error")) for a in attempts if isinstance(a, dict))
             if level != "info":
                 compact["attempts"] = [{k: a[k] for k in ("host", "status", "error") if k in a} for a in attempts if isinstance(a, dict)]
-        for key in ("selection", "policy_rejections", "states"):
+        for key in ("selection", "policy_rejections", "states", "detector_diagnostics"):
             if isinstance(payload.get(key), dict):
                 compact[key] = payload[key]
         payload = compact
