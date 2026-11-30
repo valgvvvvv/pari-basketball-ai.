@@ -107,6 +107,11 @@ def experimental_cards(result):
             reasons.append('time_or_format_policy')
         if signal.get('watchlist') is not True:
             reasons.append('not_site_watchlist')
+        # A robust Telegram signal must have a verified, current market on both sides.
+        # Unverified market context is allowed only through the separately labeled
+        # calculation_direction_cards() preliminary fallback.
+        if signal.get('marketReady') is not True:
+            reasons.append('market_not_ready')
         if robust.get('available') is not True:
             reasons.append('robustness_unavailable')
         if robust.get('directionStable') is not True:
@@ -124,7 +129,7 @@ def experimental_cards(result):
     STATUS['selection_diagnostics'] = {
         'mode': 'experimental_watchlist', 'research_candidates_seen': len(candidates),
         'selected': len(selected), 'rejected': rejected,
-        'market_readiness_required': False,
+        'market_readiness_required': True,
     }
     return sorted(selected, key=lambda card: (-card['signal']['robustness']['probabilityMin'], str(card['event'])))
 
