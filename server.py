@@ -859,7 +859,7 @@ def normalize_match_text(value):
         "ф":"f","х":"h","ц":"ts","ч":"ch","ш":"sh","щ":"shch",
         "ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya"
     }))
-    value = re.sub(r"\\b(bc|basket|basketball|club|team|bk|kk|women|woman|female|ladies|girls|w|men|mens|male|m|zh|zhen|zhenshchina|zhenshchiny)\\b", " ", value)
+    value = re.sub(r"\b(bc|basket|basketball|club|team|bk|kk|women|woman|female|ladies|girls|w|men|mens|male|m|zh|zhen|zhenshchina|zhenshchiny)\b", " ", value)
     return re.sub(r"[^a-z0-9]+", "", value)
 
 
@@ -2062,7 +2062,8 @@ async def _enrich_with_sofascore_live(events):
              for row in live_rows),
             key=lambda x: x[0], reverse=True
         )
-        ranked = [candidate for candidate in all_ranked if match_context_compatible(pari, candidate[1])]
+        ranked = [candidate for candidate in all_ranked if external_match_context_compatible(
+            pari, candidate[1], norm, repair_team_encoding, team_confidence=candidate[0])]
         best = ranked[0] if ranked else (all_ranked[0] if all_ranked else None)
         diagnostic = {
             "pari_match": str(pari.get("team1") or "") + " — " + str(pari.get("team2") or ""),
@@ -2072,7 +2073,8 @@ async def _enrich_with_sofascore_live(events):
             "external_score": best[1]["score"] if best else None,
             "external_period": best[1]["period"] if best else None,
             "external_clock": best[1]["clock"] if best else None,
-            "context_rejection": external_match_context_rejection_reason(pari, best[1]) if best else "no_external_candidate",
+            "context_rejection": external_match_context_rejection_reason(
+                pari, best[1], norm, repair_team_encoding, team_confidence=best[0]) if best else "no_external_candidate",
             "applied": False,
             "rejection_reason": None,
         }
