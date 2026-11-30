@@ -23,6 +23,7 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
             patch.object(signals,'RETRY_AT',{}),patch.object(signals,'audit_delivery'),
             patch.object(signals,'say',AsyncMock(return_value={'message_id':42}))]
         for p in self.patches:p.start()
+        signals.STATUS['checkpoint_ready']=True
         self.card={'event':'new','forecast_id':'saved','teams':'Home — Away','label':'Quarter',
             'origin':{'period_count':4},'signal':{'target':'quarter','period':2,'elapsedSeconds':300,'periodLengthSeconds':600,'line':40.5,'direction':'ТМ'},
             'expires':(time.time()+90)*1000,'context':'Test'}
