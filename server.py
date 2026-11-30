@@ -13,7 +13,10 @@ import tempfile
 from runtime_logging import configure_service_logging, emit_diagnostic
 configure_service_logging()
 from result_validation import settle_prediction
-from match_identity import match_context_compatible as external_match_context_compatible
+from match_identity import (
+    match_context_compatible as external_match_context_compatible,
+    match_context_rejection_reason as external_match_context_rejection_reason,
+)
 import server_signals
 import forecast_journal
 import pari_data
@@ -2031,6 +2034,7 @@ async def _enrich_with_sofascore_live(events):
             "external_score": best[1]["score"] if best else None,
             "external_period": best[1]["period"] if best else None,
             "external_clock": best[1]["clock"] if best else None,
+            "context_rejection": external_match_context_rejection_reason(pari, best[1]) if best else "no_external_candidate",
             "applied": False,
             "rejection_reason": None,
         }
@@ -3568,6 +3572,22 @@ async def _refresh_live_enrichment_background(events_snapshot):
                 "events_with_external_statistics": sum(bool(e.get("external_statistics")) for e in events_snapshot),
                 "missing_metrics_by_event": missing_counts,
                 "sofascore_rejections": rejection_counts(diagnostics.get("match_diagnostics")),
+                "sofascore_context_rejections": {
+                    str(row.get("context_rejection") or "accepted"): sum(
+                        1 for row in (diagnostics.get("match_diagnostics") or [])
+                        if str(row.get("context_rejection") or "accepted") == str(row.get("context_rejection") or "accepted")
+                    )
+                } if False else {
+                    str(reason): sum(1 for row in (diagnostics.get("match_diagnostics") or [])
+                                     if str(row.get("context_rejection") or "accepted") == str(reason))
+                    for reason in {str(row.get("context_rejection") or "accepted")
+                                   for row in (diagnostics.get("match_diagnostics") or [])}
+                },
+                "sofascore_candidate_samples": [
+                    {k: row.get(k) for k in ("pari_match", "best_external_match", "best_confidence",
+                                             "context_rejection", "rejection_reason")}
+                    for row in (diagnostics.get("match_diagnostics") or [])[:5]
+                ],
                 "sportscore_rejections": rejection_counts(sportscore_diag.get("match_diagnostics")),
                 "sportscore_live_events": sportscore_diag.get("live_events", 0),
                 "sportscore_matched": sportscore_diag.get("matched", 0),
