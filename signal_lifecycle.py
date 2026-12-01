@@ -38,6 +38,11 @@ def connect():
     path = Path(os.environ.get('SIGNAL_LIFECYCLE_PATH', str(Path(tempfile.gettempdir())/'pari_signal_lifecycle.sqlite3')))
     path.parent.mkdir(parents=True, exist_ok=True)
     key = str(path.resolve())
+    # Tests and recovery tooling may deliberately replace the ephemeral file.
+    # A missing file invalidates the process-local schema cache.
+    if not path.exists():
+        with _DB_INIT_LOCK:
+            _DB_INITIALIZED_PATHS.discard(key)
     db = sqlite3.connect(path, timeout=30)
     db.execute('PRAGMA busy_timeout=30000')
     # Schema setup and WAL activation are write operations. Do them once per
