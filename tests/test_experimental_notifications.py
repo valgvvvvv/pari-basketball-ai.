@@ -97,7 +97,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card()
         self.assertEqual(len(signals.experimental_cards({"researchCandidates":[row]})),1)
 
-    def test_robust_watchlist_and_preliminary_fallback_cover_different_events(self):
+    def test_unvalidated_calculation_fallback_never_enters_telegram(self):
         robust = card("A")
         fallback = {
             "event": "B", "teams": "Home — Away", "context": "Q1 · 09:20",
@@ -129,7 +129,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card(); row["signal"]["robustness"]["directionStable"]=False
         self.assertEqual(signals.experimental_cards({"researchCandidates":[row]}),[])
 
-    def test_calculation_fallback_selects_one_central_direction_per_event(self):
+    def test_calculation_only_candidates_remain_blocked_from_telegram(self):
         rows=[]
         for event, lines in [("A",[40.5,41.5,42.5]),("B",[45.5,46.5,47.5])]:
             for line, probability in zip(lines,[.70,.73,.68]):
@@ -183,7 +183,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(call.args and call.args[0]=="SIGNAL_BOT_DELIVERY"
                                  for call in emit.call_args_list))
 
-    async def test_process_queues_calculation_fallback_with_saved_forecast(self):
+    async def test_process_keeps_calculation_candidate_out_of_telegram_queue(self):
         row={"event_id":"1","captured_at_utc":"2026-11-30T07:00:00+00:00",
              "source_event_snapshot":{"id":"1","team1":"Team A","team2":"Team B","period_count":4},
              "prediction":{"score":[50,48],"clock":"04:00"},
