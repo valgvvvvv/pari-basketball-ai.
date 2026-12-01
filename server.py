@@ -5567,6 +5567,11 @@ def research_status():
     return forecast_journal.status()
 
 
+@app.get('/api/research/metrics')
+def research_metrics():
+    return forecast_journal.metrics()
+
+
 @app.get('/api/learning/status')
 def learning_status():
     return learning_service.status()

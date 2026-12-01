@@ -14,7 +14,14 @@ from result_validation import settle_prediction, validate_final_evidence
 
 
 def path():
-    return Path(os.environ.get('FORECAST_JOURNAL_PATH', str(Path(tempfile.gettempdir()) / 'pari_forecasts.sqlite3')))
+    configured = os.environ.get('FORECAST_JOURNAL_PATH')
+    if configured:
+        return Path(configured)
+    # Prefer Render's mounted persistent disk when it exists; Free services
+    # without a disk continue to use /tmp and are explicitly reported ephemeral.
+    persistent_dir = Path('/var/data')
+    base = persistent_dir if persistent_dir.is_dir() else Path(tempfile.gettempdir())
+    return base / 'pari_forecasts.sqlite3'
 
 
 _DB_INIT_LOCK = threading.Lock()
@@ -178,19 +185,67 @@ def confirm(forecast_id, final):
         db.close()
 
 
+def metrics():
+    """Proper scoring rules from independently labeled forecasts; pushes are not directional wins."""
+    db = connect()
+    try:
+        rows = db.execute(
+            'SELECT f.payload,l.actual,l.payload FROM forecasts f JOIN labels l ON l.forecast_id=f.id'
+        ).fetchall()
+    finally:
+        db.close()
+    brier, logloss, calibration = [], [], [dict(lower=i/10, upper=(i+1)/10, count=0, predicted_sum=0.0, observed_sum=0.0) for i in range(10)]
+    skipped = 0
+    eps = 1e-15
+    for payload, actual, final_payload in rows:
+        try:
+            decision = json.loads(payload)['decision']
+            line = float(decision['line'])
+            p_over, p_under, p_push = (float(decision[k]) for k in ('pOver', 'pUnder', 'pPush'))
+            probs = (p_over, p_under, p_push)
+            if not all(math.isfinite(p) and 0 <= p <= 1 for p in probs) or abs(sum(probs)-1) > 0.02:
+                skipped += 1
+                continue
+            truth = (1.0, 0.0, 0.0) if actual > line else ((0.0, 1.0, 0.0) if actual < line else (0.0, 0.0, 1.0))
+            brier.append(sum((p-y)**2 for p,y in zip(probs,truth)))
+            logloss.append(-math.log(max(eps, probs[truth.index(1.0)])))
+            if actual != line:
+                observed = 1.0 if (p_over >= p_under) == (actual > line) else 0.0
+                # Condition on a non-push outcome before binning directional confidence.
+                directional_mass = p_over + p_under
+                if directional_mass > 0:
+                    selected = max(p_over, p_under) / directional_mass
+                    bucket = min(9, int(selected*10))
+                    calibration[bucket]['count'] += 1
+                    calibration[bucket]['predicted_sum'] += selected
+                    calibration[bucket]['observed_sum'] += observed
+        except (KeyError, TypeError, ValueError, OverflowError):
+            skipped += 1
+    bins = [{**b, 'mean_predicted': b['predicted_sum']/b['count'] if b['count'] else None,
+             'observed_frequency': b['observed_sum']/b['count'] if b['count'] else None}
+            for b in calibration]
+    return {'labeled_forecasts': len(rows), 'scored_forecasts': len(brier), 'skipped_invalid_probabilities': skipped,
+            'brier_score_multiclass': sum(brier)/len(brier) if brier else None,
+            'log_loss_multiclass': sum(logloss)/len(logloss) if logloss else None,
+            'calibration': {'basis': 'selected-side confidence; pushes excluded', 'bins': bins},
+            'note': 'Metrics describe only independently labeled forecasts; empty metrics mean insufficient verified observations.'}
+
+
 def status():
     db = connect()
     try:
         counts = dict(zip(('forecasts', 'games', 'confirmed', 'confirmed_games'), db.execute(
             'SELECT (SELECT count(*) FROM forecasts),(SELECT count(DISTINCT event_id) FROM forecasts),(SELECT count(DISTINCT forecast_id) FROM outcomes),(SELECT count(DISTINCT f.event_id) FROM labels l JOIN forecasts f ON f.id=l.forecast_id)').fetchone()))
-        return {**counts, 'persistent': False,
-                'storage': 'configure FORECAST_JOURNAL_PATH on a persistent disk; default is ephemeral; custom path alone does not verify persistence',
+        location = path().resolve()
+        persistent = str(location).startswith('/var/data/') and Path('/var/data').is_dir()
+        return {**counts, 'persistent': persistent, 'storage_path': str(location),
+                'storage': 'Render persistent disk' if persistent else 'temporary filesystem; history can be lost on restart or redeploy',
                 'calibrated': False, 'automatic_priority_enabled': False,
                 'readiness': {
                     'independent_results': 'missing' if counts['confirmed_games'] == 0 else 'collected_not_yet_validated',
                     'calibrator': 'not_trained', 'independent_edge_test': 'not_completed',
                     'match_overtime_model': 'not_implemented',
-                    'automatic_final_verification': False,
+                    'automatic_final_verification': 'Telegram lifecycle and shadow-learning reconciliation exist; full research-journal auto-labeling is not yet connected',
                     'sample_size_alone_enables_signals': False,
                     'next_step': 'Collect independently verified finals, train/calibrate on earlier games, and evaluate on untouched later games. Regulation and overtime targets must stay separate.'},
                 'reason': 'No independently validated calibrator/edge artifact for the current model'}

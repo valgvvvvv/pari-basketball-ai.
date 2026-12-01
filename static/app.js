@@ -1912,7 +1912,11 @@ async function refreshLiveMatches() {
           const timerDebug=timerRaw!=null
             ?("PARI timerSeconds: "+timerRaw+" с · timerDirection: "+(ev.timer_direction??"—")+" · "+timerNorm)
             :timerNorm;
-          const details = [ev.gender==="women"?"Женский матч":null, ev.league || ev.sport_name, score, eventPeriod(ev), eventClock(ev), statsLabel].filter(Boolean).map(escapeHtml).join(" · ");
+          const snapshotAt=Date.parse(ev.feed_checked_at_utc||"");
+          const snapshotAge=Number.isFinite(snapshotAt)?Math.max(0,Math.floor((Date.now()-snapshotAt)/1000)):null;
+          const snapshotAgeLabel=snapshotAge==null?"свежесть снимка неизвестна":
+            ("снимок PARI: "+(snapshotAge<60?snapshotAge+" с":Math.floor(snapshotAge/60)+" мин "+(snapshotAge%60)+" с")+" назад");
+          const details = [ev.gender==="women"?"Женский матч":null, ev.league || ev.sport_name, score, eventPeriod(ev), eventClock(ev), snapshotAgeLabel, statsLabel].filter(Boolean).map(escapeHtml).join(" · ");
           const forecast = automaticForecast(ev);
           const quarterForecast = automaticQuarterForecast(ev,forecast);
           const aiAnalysis = aiModelAnalysis(ev,forecast,quarterForecast);
@@ -2110,8 +2114,7 @@ async function refreshResearchStatus(){
     const data=await response.json();
     if($("confirmedIndependentMatches"))$("confirmedIndependentMatches").textContent=String(data.confirmed_games??0);
     if($("researchJournalStatus"))$("researchJournalStatus").textContent='Журнал: '+data.games+' матчей · '+data.forecasts+
-      ' оценок линий · '+data.confirmed+' подтверждённых исходов. Уверенные сигналы отключены до проверки модели. '+
-      'Сохранность данных зависит от настройки постоянного диска.';
+      ' оценок линий · '+data.confirmed+' подтверждённых расчётных исходов. Хранилище: '+(data.persistent?'постоянный диск':'временное; история может потеряться после перезапуска')+'.';
   }catch(error){
     if($("confirmedIndependentMatches"))$("confirmedIndependentMatches").textContent='—';
     if($("researchJournalStatus"))$("researchJournalStatus").textContent='Журнал недоступен; результаты не подтверждены этим запросом.';
@@ -2119,6 +2122,21 @@ async function refreshResearchStatus(){
 }
 refreshResearchStatus();
 setInterval(refreshResearchStatus,60000);
+async function refreshResearchMetrics(){
+  try{
+    const response=await fetch('/api/research/metrics',{cache:'no-store'});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    const data=await response.json();
+    const fmt=v=>v==null||!Number.isFinite(Number(v))?'н/д':Number(v).toFixed(4);
+    const bins=(data.calibration?.bins||[]).filter(x=>x.count>0);
+    const curve=bins.length?bins.map(x=>Math.round(x.mean_predicted*100)+'%→'+Math.round(x.observed_frequency*100)+'% (n='+x.count+')').join('; '):'недостаточно данных для калибровочной кривой';
+    if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики по независимо подтверждённым исходам: Brier '+fmt(data.brier_score_multiclass)+' · Log loss '+fmt(data.log_loss_multiclass)+' · проверено '+data.scored_forecasts+'/'+data.labeled_forecasts+'. Калибровка выбранного направления: '+curve+'. Push исключены из directional calibration.';
+  }catch(error){
+    if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики пока недоступны: '+error.message;
+  }
+}
+refreshResearchMetrics();
+setInterval(refreshResearchMetrics,60000);
 async function refreshServerArchiveStatus(){
   const set=(id,value)=>{const el=$(id);if(el)el.textContent=value;};
   try{
