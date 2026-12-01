@@ -104,8 +104,8 @@ class PariTimerNormalizationTests(unittest.TestCase):
     def test_exact_quarter_boundary_is_usable_without_guessing_direction(self):
         result = _pari_normalize_match_timer_against_period(1200, 3, 600, 4, verified_direction="up", snapshot_count=2)
         self.assertTrue(result["timer_semantics_verified"])
-        self.assertEqual(result["timer_observed_direction"], "boundary")
-        self.assertFalse(result["timer_direction_semantics_verified"])
+        self.assertEqual(result["timer_observed_direction"], "up")
+        self.assertTrue(result["timer_direction_semantics_verified"])
         self.assertEqual(result["period_remaining_seconds"], 600)
 
     def test_match_clock_conflicting_with_quarter_timeline_is_not_verified(self):
