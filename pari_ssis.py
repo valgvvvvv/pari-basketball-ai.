@@ -38,15 +38,19 @@ async def request_with_fallback(client, route, params, attempts=None):
             response.raise_for_status()
             payload = response.json()
             if body(payload):
-                attempts.append({'host': host, 'state': 'ok'})
+                attempts.append({'host': host, 'route': route, 'state': 'ok'})
                 return payload
             state = 'api_error' if isinstance(payload, dict) and payload.get('result') == 'ERROR' else 'empty_response'
-            attempts.append({'host': host, 'state': state,
+            response_body = payload.get('response') if isinstance(payload, dict) else None
+            attempts.append({'host': host, 'route': route, 'state': state,
+                             'api_result': payload.get('result') if isinstance(payload, dict) else None,
                              'api_message': str(payload.get('message') or payload.get('error') or '')[:120]
-                             if isinstance(payload, dict) else ''})
+                             if isinstance(payload, dict) else '',
+                             'payload_keys': sorted(payload.keys())[:12] if isinstance(payload, dict) else [],
+                             'response_keys': sorted(response_body.keys())[:12] if isinstance(response_body, dict) else []})
             last_error = RuntimeError('PARI_SSIS_' + state.upper())
         except httpx.HTTPError as exc:
-            attempts.append({'host': host, 'state': 'http_error', 'error': type(exc).__name__})
+            attempts.append({'host': host, 'route': route, 'state': 'http_error', 'error': type(exc).__name__})
             last_error = exc
     if last_error:
         raise last_error

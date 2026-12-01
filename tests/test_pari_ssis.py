@@ -90,8 +90,26 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             await pari_ssis.request_with_fallback(OfflineClient(), "eventReview", {"eventId": "x"}, attempts)
         self.assertEqual(len(attempts), len(pari_ssis.BASES))
         self.assertTrue(all(row["state"] == "http_error" for row in attempts))
+        self.assertTrue(all(row["route"] == "eventReview" for row in attempts))
         self.assertEqual({row["host"] for row in attempts},
                          {base.split("/")[2] for base in pari_ssis.BASES})
+
+    async def test_ssis_api_errors_include_route_and_response_shape(self):
+        class ErrorResponse:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {"result": "ERROR", "message": "no review", "response": {"code": 404}}
+        class ErrorClient:
+            async def get(self, *args, **kwargs):
+                return ErrorResponse()
+        attempts = []
+        with self.assertRaisesRegex(RuntimeError, "PARI_SSIS_API_ERROR"):
+            await pari_ssis.request_with_fallback(ErrorClient(), "eventReview", {"eventId": "x"}, attempts)
+        self.assertEqual(len(attempts), len(pari_ssis.BASES))
+        self.assertTrue(all(row["route"] == "eventReview" for row in attempts))
+        self.assertTrue(all(row["api_result"] == "ERROR" for row in attempts))
+        self.assertTrue(all(row["response_keys"] == ["code"] for row in attempts))
 
     async def test_match_centre_is_loaded_even_when_market_card_fails(self):
         d = json.loads(Path(__file__).with_name('pari_women_matchcentre_fixture.json').read_text(encoding='utf8'))
