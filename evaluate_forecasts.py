@@ -61,7 +61,8 @@ def summarize(rows):
             'reliability_conditional_on_no_push': [{'bin': f'{k*10}-{(k+1)*10}%', 'count': len(v),
                 'mean_model_probability': mean([a for a, _ in v]), 'observed_win_rate': mean([b for _, b in v])}
                 for k, v in sorted(bins.items())],
-            'virtual_market_roi_by_status': {k: {'count': len(v), 'pnl': sum(v), 'roi': mean(v)} for k, v in units.items()}}
+            'virtual_market_roi_by_status': {k: {'count': len(v), 'pnl': sum(v), 'roi': mean(v),
+                'max_drawdown_units': drawdowns[k]} for k, v in units.items()}}
 
 
 def evaluate(rows):
