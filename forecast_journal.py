@@ -213,14 +213,12 @@ def metrics():
                 observed = 1.0 if (p_over >= p_under) == (actual > line) else 0.0
                 # Condition on a non-push outcome before binning directional confidence.
                 directional_mass = p_over + p_under
-                if directional_mass <= 0:
-                    skipped += 1
-                    continue
-                selected = max(p_over, p_under) / directional_mass
-                bucket = min(9, int(selected*10))
-                calibration[bucket]['count'] += 1
-                calibration[bucket]['predicted_sum'] += selected
-                calibration[bucket]['observed_sum'] += observed
+                if directional_mass > 0:
+                    selected = max(p_over, p_under) / directional_mass
+                    bucket = min(9, int(selected*10))
+                    calibration[bucket]['count'] += 1
+                    calibration[bucket]['predicted_sum'] += selected
+                    calibration[bucket]['observed_sum'] += observed
         except (KeyError, TypeError, ValueError, OverflowError):
             skipped += 1
     bins = [{**b, 'mean_predicted': b['predicted_sum']/b['count'] if b['count'] else None,
