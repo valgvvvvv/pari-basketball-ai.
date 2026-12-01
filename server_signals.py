@@ -366,9 +366,15 @@ async def deliver(cards, current_only=False):
                             'period': card['signal']['period'], 'line': card['signal']['line'],
                             'direction': card['signal']['direction']}
                 decisions.append(decision)
-                if current_only and PENDING.get(key) is not card:
-                    decision['state'] = 'replaced'
-                    continue
+                if current_only:
+                    current_card = PENDING.get(key)
+                    if current_card is None:
+                        decision['state'] = 'replaced'
+                        continue
+                    # The detector rebuilds card objects on every live refresh.
+                    # If the identity key is unchanged, send the newest version
+                    # rather than dropping it because object identity changed.
+                    card = current_card
                 if card['expires'] <= time.time()*1000:
                     decision['state'] = 'expired'
                     continue
@@ -387,9 +393,12 @@ async def deliver(cards, current_only=False):
                 records = await asyncio.to_thread(lifecycle.rows)
                 # The source can replace a card while the database read awaits.
                 # Never send a superseded or newly expired queue item.
-                if current_only and PENDING.get(key) is not card:
-                    decision['state'] = 'replaced'
-                    continue
+                if current_only:
+                    current_card = PENDING.get(key)
+                    if current_card is None:
+                        decision['state'] = 'replaced'
+                        continue
+                    card = current_card
                 if card['expires'] <= time.time()*1000:
                     decision['state'] = 'expired'
                     continue
