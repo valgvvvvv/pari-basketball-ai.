@@ -61,11 +61,18 @@ def summarize(rows):
             max_drawdown = max(max_drawdown, peak-equity)
         drawdowns[status] = max_drawdown
     mean = lambda values: sum(values) / len(values) if values else None
+    populated = [(k, v) for k, v in sorted(bins.items()) if v]
+    total_cal = sum(len(v) for _, v in populated)
+    calibration_errors = [(len(v), abs(mean([a for a, _ in v])-mean([b for _, b in v]))) for _, v in populated]
+    ece = sum(n*err for n, err in calibration_errors)/total_cal if total_cal else None
+    mce = max((err for _, err in calibration_errors), default=None)
     return {'games': len(games), 'checkpoints': len(rows),
             'regulation_mae': mean([abs(x) for x in errors]), 'regulation_bias': mean(errors),
             'simple_tempo_mae': mean([abs(x) for x in baseline_errors]),
             'interval80_observed_coverage': mean(covered), 'three_class_brier': mean(briers),
             'market_brier_same_target': mean(market_briers), 'market_comparable_checkpoints': len(market_briers),
+            'ece_conditional_on_no_push': ece, 'mce_conditional_on_no_push': mce,
+            'calibration_bins_populated': len(populated),
             'reliability_conditional_on_no_push': [{'bin': f'{k*10}-{(k+1)*10}%', 'count': len(v),
                 'mean_model_probability': mean([a for a, _ in v]), 'observed_win_rate': mean([b for _, b in v])}
                 for k, v in sorted(bins.items())],
