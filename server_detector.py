@@ -19,6 +19,10 @@ function serverPriorityCards(data){
  const coverage={eventsReceived:inputEvents.length,eventsProcessed:0,duplicateEvents:0,
   eventsWithMatchForecast:0,eventsWithoutMatchForecast:0,
   eventsWithPeriodForecast:0,eventsWithoutPeriodForecast:0,
+  eventsWithMatchMarkets:0,eventsWithoutMatchMarkets:0,matchMarketLines:0,
+  eventsWithPeriodMarkets:0,eventsWithoutPeriodMarkets:0,periodMarketLines:0,
+  eventsWithPeriodProbabilityLines:0,eventsWithoutPeriodProbabilityLines:0,
+  missingPeriodMarketSamples:[],
   unconfirmedFormats:0,unverifiedClocks:0,calculationErrors:0,blockersByReason:{}};
  for(const original of inputEvents){
   const ev={...original,feed_checked_at_utc:data.checked_at_utc};
@@ -43,6 +47,17 @@ function serverPriorityCards(data){
   const quarter=automaticQuarterForecast(ev,match); // Cheap analytic calculation also retains rejected period checkpoints.
   if(match.ready)coverage.eventsWithMatchForecast++;else coverage.eventsWithoutMatchForecast++;
   if(quarter.ready)coverage.eventsWithPeriodForecast++;else coverage.eventsWithoutPeriodForecast++;
+  let matchMarketCount=0;
+  try { matchMarketCount=typeof getMatchTotalLines==='function'?(getMatchTotalLines(ev)||[]).length:0; } catch (_) {}
+  const periodMarketCount=Array.isArray(quarter.market_lines)?quarter.market_lines.length:0;
+  const periodProbabilityCount=Array.isArray(quarter.lines)?quarter.lines.length:0;
+  coverage.matchMarketLines+=matchMarketCount;
+  if(matchMarketCount)coverage.eventsWithMatchMarkets++;else coverage.eventsWithoutMatchMarkets++;
+  coverage.periodMarketLines+=periodMarketCount;
+  if(periodMarketCount)coverage.eventsWithPeriodMarkets++;else coverage.eventsWithoutPeriodMarkets++;
+  if(periodProbabilityCount)coverage.eventsWithPeriodProbabilityLines++;else coverage.eventsWithoutPeriodProbabilityLines++;
+  if(!periodMarketCount&&coverage.missingPeriodMarketSamples.length<12)
+   coverage.missingPeriodMarketSamples.push({event:eventId,teams:String(ev.team1||'')+' — '+String(ev.team2||''),period,periodLengthSeconds:quarter.periodLengthSeconds||info?.seconds||null,periodCount:quarter.periodCount||info?.periods||null});
   const decisions=signalEvaluations(ev,match,quarter);
   for(const decision of decisions)for(const reason of decision.reasonCodes||[])
    coverage.blockersByReason[reason]=(coverage.blockersByReason[reason]||0)+1;
