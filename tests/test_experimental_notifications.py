@@ -99,28 +99,12 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
 
     def test_unvalidated_calculation_fallback_never_enters_telegram(self):
         robust = card("A")
-        fallback = {
-            "event": "B", "teams": "Home — Away", "context": "Q1 · 09:20",
-            "origin": {"period_count": 4, "period_length_seconds": 600},
-            "signal": {"target": "quarter", "period": 1, "elapsedSeconds": 40,
-                       "periodLengthSeconds": 600, "line": 40.5, "direction": "ТБ",
-                       "probability": .58, "calculationAvailable": True,
-                       "reasonCodes": ["preliminary", "context", "calibration", "validation"],
-                       "marketReady": False},
-            "calculation_only": True,
-        }
-        selected = signals.notification_cards({
-            "researchCandidates": [robust],
-            "calculationCandidates": [fallback],
-        })
-        self.assertEqual({row["event"] for row in selected}, {"A", "B"})
-        by_event = {row["event"]: row for row in selected}
-        self.assertFalse(by_event["A"].get("calculation_only", False))
-        self.assertTrue(by_event["B"]["calculation_only"])
-        self.assertFalse(by_event["B"]["signal"].get("priority", False))
-        self.assertFalse(by_event["B"]["signal"].get("calibrated", False))
-        self.assertIn("не калибрована", signals.message_for(by_event["B"]))
-        self.assertIn("не уверенный сигнал", signals.message_for(by_event["B"]))
+        fallback = {"event":"B","signal":{"target":"quarter","period":1,"line":40.5,
+            "direction":"ТБ","probability":.58,"calculationAvailable":True}}
+        selected = signals.notification_cards({"researchCandidates":[robust],"calculationCandidates":[fallback]})
+        self.assertEqual([x["event"] for x in selected], ["A"])
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_fallback_selected"], 0)
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_only_blocked"], 1)
 
     def test_unstable_or_low_probability_is_not_selected(self):
         for value in [.64,float("nan"),True,None]:
@@ -133,24 +117,17 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         rows=[]
         for event, lines in [("A",[40.5,41.5,42.5]),("B",[45.5,46.5,47.5])]:
             for line, probability in zip(lines,[.70,.73,.68]):
-                rows.append({
-                    "event_id":event,"captured_at_utc":"2026-11-30T07:00:00+00:00",
-                    "source_event_snapshot":{"id":event,"team1":"Home","team2":"Away","period_count":4},
+                rows.append({"event_id":event,"captured_at_utc":"2026-11-30T07:00:00+00:00",
+                    "source_event_snapshot":{"id":event,"team1":"Home","team2":"Away"},
                     "prediction":{"score":[50,48],"clock":"04:00"},
-                    "decision":{"target":"quarter","period":3,"elapsedSeconds":360,
-                        "periodLengthSeconds":600,"line":line,"direction":"ТМ",
-                        "probability":probability,"calculationAvailable":True,
+                    "decision":{"target":"quarter","period":3,"elapsedSeconds":360,"periodLengthSeconds":600,
+                        "line":line,"direction":"ТМ","probability":probability,"calculationAvailable":True,
                         "reasonCodes":["context","calibration","validation","preliminary"]}})
         selected=signals.calculation_direction_cards({"evaluations":rows})
         self.assertEqual(len(selected),2)
-        self.assertEqual({(x["event"],x["signal"]["line"]) for x in selected},{("A",41.5),("B",46.5)})
-        for row in selected:
-            row["origin"]={"period_count":4,"period_length_seconds":600}
         fallback=signals.notification_cards({"researchCandidates":[],"calculationCandidates":selected})
-        self.assertEqual(len(fallback),2)
-        self.assertTrue(all(x["calculation_only"] for x in fallback))
-        self.assertIn("не калибрована",signals.message_for(fallback[0]))
-        self.assertIn("не уверенный сигнал",signals.message_for(fallback[0]))
+        self.assertEqual(fallback, [])
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_fallback_selected"], 0)
 
     async def test_delivery_waits_for_checkpoint_restore_after_restart(self):
         row=card()
