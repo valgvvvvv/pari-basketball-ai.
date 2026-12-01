@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
 
 MSK = timezone(timedelta(hours=3))
@@ -29,7 +30,7 @@ def pack(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
 
-_DB_INIT_LOCK = __import__('threading').Lock()
+_DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED_PATHS = set()
 
 
