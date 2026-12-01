@@ -52,6 +52,14 @@ def summarize(rows):
         pnl = outcome.get('virtual_unit_pnl')
         if pnl is not None:
             units[d['status']].append((row['captured_at_utc'], pnl))
+    drawdowns = {}
+    for status, values in units.items():
+        equity = peak = max_drawdown = 0.0
+        for _, pnl in sorted(values, key=lambda item: item[0]):
+            equity += pnl
+            peak = max(peak, equity)
+            max_drawdown = max(max_drawdown, peak-equity)
+        drawdowns[status] = max_drawdown
     mean = lambda values: sum(values) / len(values) if values else None
     return {'games': len(games), 'checkpoints': len(rows),
             'regulation_mae': mean([abs(x) for x in errors]), 'regulation_bias': mean(errors),
