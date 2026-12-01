@@ -7,6 +7,7 @@ import math
 import os
 import sqlite3
 import time
+import threading
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import tempfile
@@ -245,10 +246,30 @@ def message_for(card):
             '\nhttps://pari-basketball-ai.onrender.com/\n⏳ Ожидает подтверждения результата.'))
 
 
+_STATE_DB_INIT_LOCK = threading.Lock()
+_STATE_DB_INITIALIZED_PATHS = set()
+
+
 def connection():
-    db = sqlite3.connect(STATE_PATH, timeout=10)
-    db.execute('CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, sent_at REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY,value TEXT)')
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    key = str(STATE_PATH.resolve())
+    if not STATE_PATH.exists():
+        with _STATE_DB_INIT_LOCK:
+            _STATE_DB_INITIALIZED_PATHS.discard(key)
+    db = sqlite3.connect(STATE_PATH, timeout=30)
+    db.execute('PRAGMA busy_timeout=30000')
+    if key not in _STATE_DB_INITIALIZED_PATHS:
+        try:
+            with _STATE_DB_INIT_LOCK:
+                if key not in _STATE_DB_INITIALIZED_PATHS:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    db.execute('CREATE TABLE IF NOT EXISTS sent (key TEXT PRIMARY KEY, sent_at REAL)')
+                    db.execute('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY,value TEXT)')
+                    db.commit()
+                    _STATE_DB_INITIALIZED_PATHS.add(key)
+        except Exception:
+            db.close()
+            raise
     return db
 
 
