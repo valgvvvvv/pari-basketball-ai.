@@ -5531,15 +5531,23 @@ async def sync_signal_lifecycle(request: Request):
         payload = json.loads(decoded)
         if str(payload.get('owner')) != os.environ['SIGNAL_CHAT_ID']:
             raise HTTPException(403, 'Wrong owner')
-        async with server_signals.RESULT_LOCK:
-            await asyncio.to_thread(server_signals.lifecycle.import_state, payload.get('state') or {})
-        server_signals.STATUS['checkpoint_ready'] = True
-        # A checkpoint is an import/export operation, not a synchronous scrape
-        # of every pending final. The existing background loop owns settlement
-        # and the daily report; slow providers must not time out this request.
-        server_signals.RESULT_WAKE.set()
+        # Do not wait for RESULT_LOCK here: the results loop may hold it while
+        # Telegram is editing a message. SQLite transactions make checkpoint
+        # import idempotent and serialize concurrent writes. Keep delivery gated
+        # until both import and export have completed.
+        checkpoint_started = time.monotonic()
+        await asyncio.to_thread(server_signals.lifecycle.import_state, payload.get('state') or {})
         state = await asyncio.to_thread(server_signals.lifecycle.export_state)
+        server_signals.STATUS['checkpoint_ready'] = True
+        server_signals.STATUS['delivery_waiting_for_checkpoint'] = False
         server_signals.STATUS['checkpoint_synced_at_utc'] = datetime.now(timezone.utc).isoformat()
+        server_signals.RESULT_WAKE.set()
+        emit_diagnostic("SIGNAL_LIFECYCLE_CHECKPOINT", {
+            "imported_rows": len((payload.get('state') or {}).get('rows', [])),
+            "exported_rows": len(state.get('rows', [])),
+            "elapsed_ms": round((time.monotonic() - checkpoint_started) * 1000),
+            "checkpoint_ready": True,
+        })
         return state
     except (KeyError, ValueError, TypeError, OSError, EOFError):
         raise HTTPException(400, 'Invalid checkpoint') from None
