@@ -234,7 +234,7 @@ def status():
     db = connect()
     try:
         counts = dict(zip(('forecasts', 'games', 'confirmed', 'confirmed_games'), db.execute(
-            'SELECT (SELECT count(*) FROM forecasts),(SELECT count(DISTINCT event_id) FROM forecasts),(SELECT count(DISTINCT forecast_id) FROM outcomes),(SELECT count(DISTINCT f.event_id) FROM labels l JOIN forecasts f ON f.id=l.event_id)').fetchone()))
+            'SELECT (SELECT count(*) FROM forecasts),(SELECT count(DISTINCT event_id) FROM forecasts),(SELECT count(DISTINCT forecast_id) FROM outcomes),(SELECT count(DISTINCT f.event_id) FROM labels l JOIN forecasts f ON f.id=l.forecast_id)').fetchone()))
         location = path().resolve()
         persistent = str(location).startswith('/var/data/') and Path('/var/data').is_dir()
         return {**counts, 'persistent': persistent, 'storage_path': str(location),
