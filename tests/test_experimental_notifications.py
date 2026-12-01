@@ -87,6 +87,11 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         self.assertIn("не проверенная вероятность",text)
         self.assertNotIn("Предварительное направление.",text)
 
+    def test_uncalibrated_or_unvalidated_probability_is_not_admitted(self):
+        for field in ("calibrated", "independentValidation"):
+            row=card(); row["signal"][field]=False
+            self.assertEqual(signals.experimental_cards({"researchCandidates":[row]}),[],field)
+
     def test_unverified_market_is_not_admitted_as_robust_signal(self):
         for reason in ["rules","prices","quote","context","regime","edge"]:
             row=card(); row["signal"]["reasonCodes"].append(reason)
@@ -176,12 +181,8 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
               "events":[{"id":"1","team1":"Team A","team2":"Team B","period_count":4}]}
         with patch.dict(sys.modules,{"server_detector":detector,"forecast_journal":journal}),patch.object(signals,"deliver",AsyncMock()) as deliver:
             await signals.process(data,{})
-        self.assertEqual(data["research_candidates"],[])
-        queued=list(signals.PENDING.values())
-        self.assertEqual(len(queued),1)
-        self.assertTrue(queued[0]["calculation_only"])
-        self.assertEqual(queued[0]["forecast_id"],"immutable-id")
-        self.assertTrue(signals.notification_policy_allows(queued[0]))
+        self.assertEqual(list(signals.PENDING.values()), [])
+        journal.record.assert_called_once()
         deliver.assert_not_awaited()
 
     async def test_delivery_deduplicates_but_retries_failures(self):
