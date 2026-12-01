@@ -64,3 +64,19 @@ if __name__ == '__main__':
     print('Signal result states:', json.dumps(result_counts, ensure_ascii=False, sort_keys=True),
           '; graded:', sum(v for k, v in result_counts.items() if k != 'pending'),
           '; pending:', result_counts.get('pending', 0))
+    recent_results = sorted((row for row in rows if row.get('result')),
+                            key=lambda row: float(row.get('sent_at') or 0), reverse=True)[:8]
+    recent_summary = []
+    for row in recent_results:
+        signal = (row.get('payload') or {}).get('signal') or {}
+        outcome = row.get('result') or {}
+        recent_summary.append({
+            'event': (row.get('payload') or {}).get('event'),
+            'target': signal.get('target'),
+            'period': signal.get('period'),
+            'line': signal.get('line'),
+            'direction': signal.get('direction'),
+            'result': outcome.get('state'),
+            'total': outcome.get('total'),
+        })
+    print('Recent settled signals:', json.dumps(recent_summary, ensure_ascii=False, sort_keys=True))
