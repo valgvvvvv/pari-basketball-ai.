@@ -99,7 +99,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             def raise_for_status(self):
                 return None
             def json(self):
-                return {"result": "ERROR", "message": "no review", "response": {"code": 404}}
+                return {"result": "ERROR", "message": "no review", "response": {"errorCode": "404", "errorText": "no review", "errorValue": "event_missing"}}
         class ErrorClient:
             async def get(self, *args, **kwargs):
                 return ErrorResponse()
@@ -109,7 +109,10 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(attempts), len(pari_ssis.BASES))
         self.assertTrue(all(row["route"] == "eventReview" for row in attempts))
         self.assertTrue(all(row["api_result"] == "ERROR" for row in attempts))
-        self.assertTrue(all(row["response_keys"] == ["code"] for row in attempts))
+        self.assertTrue(all(row["response_keys"] == ["errorCode", "errorText", "errorValue"] for row in attempts))
+        self.assertTrue(all(row["api_error_code"] == "404" for row in attempts))
+        self.assertTrue(all(row["api_error_text"] == "no review" for row in attempts))
+        self.assertTrue(all(row["api_error_value"] == "event_missing" for row in attempts))
 
     async def test_match_centre_is_loaded_even_when_market_card_fails(self):
         d = json.loads(Path(__file__).with_name('pari_women_matchcentre_fixture.json').read_text(encoding='utf8'))
