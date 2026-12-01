@@ -97,6 +97,31 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card()
         self.assertEqual(len(signals.experimental_cards({"researchCandidates":[row]})),1)
 
+    def test_robust_watchlist_and_preliminary_fallback_cover_different_events(self):
+        robust = card("A")
+        fallback = {
+            "event": "B", "teams": "Home — Away", "context": "Q1 · 09:20",
+            "origin": {"period_count": 4, "period_length_seconds": 600},
+            "signal": {"target": "quarter", "period": 1, "elapsedSeconds": 40,
+                       "periodLengthSeconds": 600, "line": 40.5, "direction": "ТБ",
+                       "probability": .58, "calculationAvailable": True,
+                       "reasonCodes": ["preliminary", "context", "calibration", "validation"],
+                       "marketReady": False},
+            "calculation_only": True,
+        }
+        selected = signals.notification_cards({
+            "researchCandidates": [robust],
+            "calculationCandidates": [fallback],
+        })
+        self.assertEqual({row["event"] for row in selected}, {"A", "B"})
+        by_event = {row["event"]: row for row in selected}
+        self.assertFalse(by_event["A"].get("calculation_only", False))
+        self.assertTrue(by_event["B"]["calculation_only"])
+        self.assertFalse(by_event["B"]["signal"].get("priority", False))
+        self.assertFalse(by_event["B"]["signal"].get("calibrated", False))
+        self.assertIn("не калибрована", signals.message_for(by_event["B"]))
+        self.assertIn("не уверенный сигнал", signals.message_for(by_event["B"]))
+
     def test_unstable_or_low_probability_is_not_selected(self):
         for value in [.64,float("nan"),True,None]:
             row=card(); row["signal"]["robustness"]["probabilityMin"]=value
