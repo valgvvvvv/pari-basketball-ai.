@@ -50,7 +50,7 @@ def emit_diagnostic(event, payload, *, level=None):
                 "enabled", "notification_mode", "experimental_enabled", "state_persistent",
                 "daily_report_timezone", "daily_report_hour", "priority_cards",
                 "research_candidates", "selected", "queued", "decisions", "failures",
-                "sent_total", "detector_errors", "coverage")
+                "sent_total", "detector_errors")
         compact = {k: payload[k] for k in keys if k in payload and payload[k] is not None and not isinstance(payload[k], (list, dict))}
         if isinstance(payload.get("events"), list):
             compact["events"] = len(payload["events"])
@@ -64,7 +64,7 @@ def emit_diagnostic(event, payload, *, level=None):
             if level != "info":
                 compact["attempts"] = [{k: a[k] for k in ("host", "status", "error") if k in a} for a in attempts if isinstance(a, dict)]
         for key in ("selection", "policy_rejections", "states", "detector_diagnostics", "enrichment_summary", "model_diagnostics",
-                    "selected_samples", "decision_samples"):
+                    "selected_samples", "decision_samples", "coverage"):
             if isinstance(payload.get(key), (dict, list)):
                 compact[key] = payload[key]
         payload = compact
