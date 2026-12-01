@@ -87,6 +87,17 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
         signals.say.assert_not_awaited()
         self.assertEqual(signals.STATUS['delivery_decisions'][0]['state'],'expired')
 
+    async def test_signal_state_database_recreates_schema_after_ephemeral_file_removal(self):
+        db=signals.connection()
+        db.close()
+        Path(signals.STATE_PATH).unlink()
+        db=signals.connection()
+        try:
+            names={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertTrue({'sent','meta'}.issubset(names))
+        finally:
+            db.close()
+
     async def test_rate_limit_uses_telegram_retry_after(self):
         with patch.object(signals,'say',AsyncMock(side_effect=signals.TelegramRetryAfter(12))):
             await signals.deliver([self.card])
