@@ -5,6 +5,7 @@ import math
 import os
 import sqlite3
 import tempfile
+import threading
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,21 +17,38 @@ def path():
     return Path(os.environ.get('FORECAST_JOURNAL_PATH', str(Path(tempfile.gettempdir()) / 'pari_forecasts.sqlite3')))
 
 
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED_PATHS = set()
+
+
 def connect():
     location = path()
     location.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(location, timeout=20)
-    db.execute('PRAGMA journal_mode=WAL')
-    db.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, captured_at TEXT NOT NULL, payload TEXT NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS outcomes (id TEXT PRIMARY KEY, forecast_id TEXT NOT NULL, confirmed_at TEXT NOT NULL, payload TEXT NOT NULL)')
-    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS one_outcome_per_forecast ON outcomes(forecast_id)')
-    db.execute('CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, payload_z BLOB NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS labels (forecast_id TEXT PRIMARY KEY, actual INTEGER NOT NULL, payload TEXT NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, forecast_id TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL)')
-    for table in ('forecasts', 'outcomes', 'snapshots', 'labels', 'notifications'):
-        for operation in ('UPDATE', 'DELETE'):
-            db.execute(f"CREATE TRIGGER IF NOT EXISTS no_{operation.lower()}_{table} BEFORE {operation} ON {table} BEGIN SELECT RAISE(ABORT, 'immutable research record'); END")
-    db.commit()
+    key = str(location.resolve())
+    if not location.exists():
+        with _DB_INIT_LOCK:
+            _DB_INITIALIZED_PATHS.discard(key)
+    db = sqlite3.connect(location, timeout=30)
+    db.execute('PRAGMA busy_timeout=30000')
+    if key not in _DB_INITIALIZED_PATHS:
+        try:
+            with _DB_INIT_LOCK:
+                if key not in _DB_INITIALIZED_PATHS:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    db.execute('CREATE TABLE IF NOT EXISTS forecasts (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, captured_at TEXT NOT NULL, payload TEXT NOT NULL)')
+                    db.execute('CREATE TABLE IF NOT EXISTS outcomes (id TEXT PRIMARY KEY, forecast_id TEXT NOT NULL, confirmed_at TEXT NOT NULL, payload TEXT NOT NULL)')
+                    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS one_outcome_per_forecast ON outcomes(forecast_id)')
+                    db.execute('CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, payload_z BLOB NOT NULL)')
+                    db.execute('CREATE TABLE IF NOT EXISTS labels (forecast_id TEXT PRIMARY KEY, actual INTEGER NOT NULL, payload TEXT NOT NULL)')
+                    db.execute('CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, forecast_id TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL)')
+                    for table in ('forecasts', 'outcomes', 'snapshots', 'labels', 'notifications'):
+                        for operation in ('UPDATE', 'DELETE'):
+                            db.execute(f"CREATE TRIGGER IF NOT EXISTS no_{operation.lower()}_{table} BEFORE {operation} ON {table} BEGIN SELECT RAISE(ABORT, 'immutable research record'); END")
+                    db.commit()
+                    _DB_INITIALIZED_PATHS.add(key)
+        except Exception:
+            db.close()
+            raise
     return db
 
 
