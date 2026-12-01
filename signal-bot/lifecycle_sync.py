@@ -1,4 +1,8 @@
-"""Restore/checkpoint only the owner's signal lifecycle; never a second poller."""
+"""Restore/checkpoint only the owner's signal lifecycle; never a second poller.
+
+Keep this file in signal-detector.yml push paths so a post-deploy checkpoint
+sync can rehydrate the volatile Render process before Telegram delivery resumes.
+"""
 import hashlib
 import gzip
 import hmac
