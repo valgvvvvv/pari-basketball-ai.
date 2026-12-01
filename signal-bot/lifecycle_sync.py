@@ -5,10 +5,12 @@ import hmac
 import json
 import os
 from pathlib import Path
+import sys
 import time
 import urllib.request
 import urllib.error
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import signal_lifecycle
 
 
