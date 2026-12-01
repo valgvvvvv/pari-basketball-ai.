@@ -8,6 +8,11 @@ on:
       - ".github/workflows/signal-detector.yml"
       - "server.py"
       - "server_signals.py"
+      - "server_detector.py"
+      - "pari_ssis.py"
+      - "runtime_logging.py"
+      - "static/app.js"
+      - "static/forecast-core.js"
       - "signal_lifecycle.py"
       - "forecast_journal.py"
   schedule:

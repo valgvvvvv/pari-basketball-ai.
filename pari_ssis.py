@@ -47,7 +47,10 @@ async def request_with_fallback(client, route, params, attempts=None):
                              'api_message': str(payload.get('message') or payload.get('error') or '')[:120]
                              if isinstance(payload, dict) else '',
                              'payload_keys': sorted(payload.keys())[:12] if isinstance(payload, dict) else [],
-                             'response_keys': sorted(response_body.keys())[:12] if isinstance(response_body, dict) else []})
+                             'response_keys': sorted(response_body.keys())[:12] if isinstance(response_body, dict) else [],
+                             'api_error_code': str(response_body.get('errorCode') or '')[:80] if isinstance(response_body, dict) else '',
+                             'api_error_text': str(response_body.get('errorText') or '')[:120] if isinstance(response_body, dict) else '',
+                             'api_error_value': str(response_body.get('errorValue') or '')[:120] if isinstance(response_body, dict) else ''})
             last_error = RuntimeError('PARI_SSIS_' + state.upper())
         except httpx.HTTPError as exc:
             attempts.append({'host': host, 'route': route, 'state': 'http_error', 'error': type(exc).__name__})

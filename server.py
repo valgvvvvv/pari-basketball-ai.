@@ -5618,6 +5618,8 @@ async def _start_signal_commands():
         "notification_mode": server_signals.notification_mode(),
         "experimental_enabled": server_signals.experimental_enabled(),
         "state_persistent": False,
+        "checkpoint_ready": server_signals.STATUS.get("checkpoint_ready") is True,
+        "delivery_waiting_for_checkpoint": server_signals.STATUS.get("delivery_waiting_for_checkpoint", False),
         "daily_report_timezone": "Europe/Moscow",
         "daily_report_hour": 23,
     })
