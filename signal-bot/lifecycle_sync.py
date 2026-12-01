@@ -2,6 +2,8 @@
 
 Keep this file in signal-detector.yml push paths so a post-deploy checkpoint
 sync can rehydrate the volatile Render process before Telegram delivery resumes.
+After a Render restart, run this sync again against the new process; a sync to the
+previous instance does not survive the restart.
 """
 import hashlib
 import gzip
