@@ -1678,6 +1678,16 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     ? [ev.related_factor_groups,ev.related_factors,ev.related_events]
     : [ev.related_factor_groups,ev.related_factors,ev.factors,ev.related_events,ev.match_total_candidates];
   for(const root of marketRoots)walkQuarterMarkets(root);
+  // The server's exact-identity PARI catalogue is authoritative when the raw
+  // child group omits human-readable period labels or the frontend walker
+  // cannot infer its kind. Never synthesize a market line.
+  for(const market of (Array.isArray(ev.verified_total_markets)?ev.verified_total_markets:[])){
+    if(String(market?.target||"")!==target||Number(market?.period)!==Number(period))continue;
+    const line=Number(market?.line);
+    if(!Number.isFinite(line)||line<20||line>=100||Math.abs(line*2-Math.round(line*2))>1e-8)continue;
+    if(!quarterLines.some(row=>row.line===line))
+      quarterLines.push({line,odds:null,factorId:null,prices:[],source:"PARI verified total market"});
+  }
   let projection=null,source="",elapsedMinutes=null,observed=current,posterior=null,poisson=null;
   if(!Number.isFinite(current))
     return {ready:false,target,reason:isHalf?"нет подтверждённого счёта текущего тайма":"нет подтверждённого счёта текущей четверти"};
