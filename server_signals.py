@@ -87,7 +87,10 @@ def notification_policy_allows(card):
         return (period_count == 2 and length == 1200 and
                 isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 2)
     if target == 'match':
-        return period_count == 4 and period == 4 and elapsed >= 120
+        valid_format = ((period_count == 4 and length in (600, 720)) or
+                        (period_count == 2 and length == 1200))
+        return (valid_format and isinstance(period, int) and not isinstance(period, bool)
+                and 1 <= period <= period_count)
     return False
 
 

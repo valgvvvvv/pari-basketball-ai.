@@ -246,8 +246,8 @@ function recentTempoFromSnapshots(ev,period,clock,lengthSeconds=null){
     confidence:anchor.gameSeconds>=240?"средняя":"ограниченная"};
 }
 
-function dynamicScenarioMonteCarlo(current,mu,lines=[],seedText="",ev=null,period=null,clock=null,kind="match"){
-  const n=100000;let seed=2166136261;
+function dynamicScenarioMonteCarlo(current,mu,lines=[],seedText="",ev=null,period=null,clock=null,kind="match",simulations=100000){
+  const n=Math.max(1000,Math.min(100000,Math.floor(Number(simulations)||100000)));let seed=2166136261;
   for(const ch of String(seedText))seed=Math.imul(seed^ch.charCodeAt(0),16777619)>>>0;
   const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return (seed+1)/4294967297;};
   const poisson=lambda=>{
@@ -786,7 +786,7 @@ function liveTempoDynamics(ev,estimate,period,clock,kind="match"){
     confidence:elapsed>=300&&completed.length>=2?"средняя":"ограниченная",
     reason:"темп текущей Q сравнен со средним завершённых Q; тренд прошлой Q учтён с весом 25%"};
 }
-function applyPoissonModel(estimate,lines,seedText,ev=null,period=null,clock=null){
+function applyPoissonModel(estimate,lines,seedText,ev=null,period=null,clock=null,simulationCount=100000){
   if(!estimate||!Number.isFinite(estimate.projection)||!Number.isFinite(estimate.current))return estimate;
   const context=estimate.source==="period_range"?{estimate,factors:[],adjustment:1}:applyGameContext(estimate,ev||{},period,clock);
   const adjusted=context.estimate||estimate;
@@ -803,7 +803,7 @@ function applyPoissonModel(estimate,lines,seedText,ev=null,period=null,clock=nul
   const tempoDynamics=liveTempoDynamics(ev||{},adjusted,period,clock,"match");
   const tempoFactor=tempoDynamics.applied?tempoDynamics.factor:1;
   // The dynamic Monte Carlo already uses quarter momentum to weight its scenarios. Do not multiply the mean by the same signal again.
-  const mu=possMu*secondaryAdjustment,mc=dynamicScenarioMonteCarlo(adjusted.current,mu,lines,seedText,ev,period,clock,"match");
+  const mu=possMu*secondaryAdjustment,mc=dynamicScenarioMonteCarlo(adjusted.current,mu,lines,seedText,ev,period,clock,"match",simulationCount);
   const factors=[...(context.factors||[]),...(statsContext.factors||[])];
   const available=Number(ev?.statistics_quality?.calculation_available_count??ev?.statistics_quality?.available_count??0);
   const expected=Number(ev?.statistics_quality?.expected_count||19);
@@ -833,7 +833,7 @@ function applyPoissonModel(estimate,lines,seedText,ev=null,period=null,clock=nul
   if(tempoDynamics.applied)factors.push("Динамика темпа: "+(tempoDynamics.rawChange>=0?"ускорение ":"спад ")+Math.abs(tempoDynamics.rawChange).toFixed(1)+"% · диагностический индекс ×"+tempoFactor.toFixed(3)+" · импульс MC "+Number(mc.momentum||0).toFixed(1)+"% · источник "+(mc.momentum_source||"period_history_fallback")+" (влияние только на распределение)");
   else factors.push("Динамика темпа: коэффициент не применён — "+tempoDynamics.reason);
   const scenarioText=(mc?.scenarios||[]).map(x=>x.name+" "+x.probability+"%").join(" · ");
-  if(scenarioText)factors.push("100 000 динамических сценариев: "+scenarioText+" · импульс "+Number(mc.momentum||0).toFixed(1)+"%");
+  if(scenarioText)factors.push(Number(mc.simulations||100000).toLocaleString("ru-RU")+" динамических сценариев: "+scenarioText+" · импульс "+Number(mc.momentum||0).toFixed(1)+"%");
   if(possession.applied){
     factors.unshift("ведущая модель владений: "+possession.average+" владений на команду · "+possession.possPerMinute+" влад./мин · "+possession.pointsPerPossession+" очка/владение");
     factors.push("ожидаемые владения до конца: "+possession.expectedRemainingPossessions+" · очки до конца по модели владений: "+possession.expectedRemainingPoints);
@@ -1179,7 +1179,7 @@ function marketReferenceForecast(lines) {
   return {ready:true,kind:"market_reference",estimate:{projection,low:sorted[0],high:sorted[sorted.length-1]},
     lines,message:"Рыночный ориентир PARI, не самостоятельная игровая модель"};
 }
-function automaticForecast(ev) {
+function automaticForecast(ev, options={}) {
   const feedChecked=Date.parse(ev?.feed_checked_at_utc||"");
   if(Number.isFinite(feedChecked)&&feedChecked-Date.now()>5000)
     return {ready:false,reason:"Время снимка находится в будущем: проверьте часы и синхронизацию"};
@@ -1202,7 +1202,8 @@ function automaticForecast(ev) {
       const early=period<(Number(ev.external_live?.period_count||lengthInfo?.periods||4)===2?2:3)||estimate.elapsed_seconds<12*60;
       const formatUnverified=String(lengthInfo?.method||"").includes("предварительно");
       const preliminary=early||formatUnverified;
-      const modeled=applyPoissonModel(estimate,lines,String(ev.id||"")+"|"+score.join(":")+"|"+clock,ev,period,clock);
+      const simulationCount=Number.isFinite(Number(options?.simulations))?Math.max(1000,Math.min(100000,Math.floor(Number(options.simulations)))):100000;
+      const modeled=applyPoissonModel(estimate,lines,String(ev.id||"")+"|"+score.join(":")+"|"+clock,ev,period,clock,simulationCount);
       return {ready:true,kind:"live_tempo",estimate:{...modeled,confidence:preliminary?"низкая · предварительный формат/ранняя стадия":modeled.data_quality?.label||"ограниченная",preliminary},lines,
         message:preliminary?"Предварительная оценка: формат или стадия матча не подтверждены":"Единый основной прогноз · Монте-Карло — способ построения распределения, не отдельная модель"};
     }

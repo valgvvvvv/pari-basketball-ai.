@@ -41,10 +41,11 @@ function serverPriorityCards(data){
   if(!info||![2,4].includes(info.periods))coverage.unconfirmedFormats++;
   if(!clock||!Number.isFinite(elapsed)||ev.timer_semantics_verified!==true)coverage.unverifiedClocks++;
   const matchWindow=valid&&info.periods===4&&period===4&&elapsed>=120;
-  // Exact eligibility windows from evaluateSignals: avoid 100,000 match draws
-  // for an event that cannot be considered by the server detector anyway.
-  // Retain the period estimator at the final match horizon for sensitivity.
-  const match=matchWindow?automaticForecast(ev):{ready:false,reason:valid?'Вне окна отбора матча':'Не подтверждён формат или таймер'};
+  // Use 20,000 seeded draws for an early full-match projection and retain
+  // 100,000 draws only at the Q4 watchlist horizon. Early forecasts remain
+  // calculation-only because evaluateSignals marks them outside the robust window.
+  const match=valid?automaticForecast(ev,{simulations:matchWindow?100000:20000}):
+    {ready:false,reason:'Не подтверждён формат или таймер'};
   const quarter=automaticQuarterForecast(ev,match); // Cheap analytic calculation also retains rejected period checkpoints.
   if(match.ready)coverage.eventsWithMatchForecast++;else coverage.eventsWithoutMatchForecast++;
   if(quarter.ready)coverage.eventsWithPeriodForecast++;else coverage.eventsWithoutPeriodForecast++;
