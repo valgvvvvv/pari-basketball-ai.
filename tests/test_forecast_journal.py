@@ -116,6 +116,9 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(len(populated), 1)
         self.assertAlmostEqual(populated[0]['mean_predicted'], 0.7)
         self.assertAlmostEqual(populated[0]['observed_frequency'], 1.0)
+        self.assertAlmostEqual(report['calibration']['ece'], 0.3)
+        self.assertAlmostEqual(report['calibration']['mce'], 0.3)
+        self.assertEqual(report['calibrator']['status'], 'not_fitted')
 
     def test_model_versions_are_not_pooled(self):
         self.save()
@@ -147,4 +150,10 @@ class JournalTests(unittest.TestCase):
         self.assertFalse(set(report['development_game_ids']) & set(report['test_game_ids']))
         self.assertEqual(report['partitions']['test']['match']['regulation_mae'], 2)
         self.assertAlmostEqual(report['partitions']['test']['match']['virtual_market_roi_by_status']['research']['roi'], .8)
+        split = report['chronological_split']
+        train, validation, test = (set(split[k+'_game_ids']) for k in ('train','validation','test'))
+        self.assertFalse(train & validation)
+        self.assertFalse(train & test)
+        self.assertFalse(validation & test)
+        self.assertEqual(split['method'], 'whole-game chronological 60/20/20')
         self.assertFalse(report['promotion_allowed'])

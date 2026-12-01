@@ -51,17 +51,34 @@ def summarize(rows):
                 bins[min(9, int(confidence * 10))].append((confidence, won))
         pnl = outcome.get('virtual_unit_pnl')
         if pnl is not None:
-            units[d['status']].append(pnl)
+            units[d['status']].append((row['captured_at_utc'], pnl))
+    drawdowns = {}
+    for status, values in units.items():
+        equity = peak = max_drawdown = 0.0
+        for _, pnl in sorted(values, key=lambda item: item[0]):
+            equity += pnl
+            peak = max(peak, equity)
+            max_drawdown = max(max_drawdown, peak-equity)
+        drawdowns[status] = max_drawdown
     mean = lambda values: sum(values) / len(values) if values else None
+    populated = [(k, v) for k, v in sorted(bins.items()) if v]
+    total_cal = sum(len(v) for _, v in populated)
+    calibration_errors = [(len(v), abs(mean([a for a, _ in v])-mean([b for _, b in v]))) for _, v in populated]
+    ece = sum(n*err for n, err in calibration_errors)/total_cal if total_cal else None
+    mce = max((err for _, err in calibration_errors), default=None)
     return {'games': len(games), 'checkpoints': len(rows),
             'regulation_mae': mean([abs(x) for x in errors]), 'regulation_bias': mean(errors),
             'simple_tempo_mae': mean([abs(x) for x in baseline_errors]),
             'interval80_observed_coverage': mean(covered), 'three_class_brier': mean(briers),
             'market_brier_same_target': mean(market_briers), 'market_comparable_checkpoints': len(market_briers),
+            'ece_conditional_on_no_push': ece, 'mce_conditional_on_no_push': mce,
+            'calibration_bins_populated': len(populated),
             'reliability_conditional_on_no_push': [{'bin': f'{k*10}-{(k+1)*10}%', 'count': len(v),
                 'mean_model_probability': mean([a for a, _ in v]), 'observed_win_rate': mean([b for _, b in v])}
                 for k, v in sorted(bins.items())],
-            'virtual_market_roi_by_status': {k: {'count': len(v), 'pnl': sum(v), 'roi': mean(v)} for k, v in units.items()}}
+            'virtual_market_roi_by_status': {k: {'count': len(v), 'pnl': sum(p for _, p in v),
+                'roi': mean([p for _, p in v]), 'max_drawdown_units': drawdowns[k]}
+                for k, v in units.items()}}
 
 
 def evaluate(rows):
@@ -86,19 +103,36 @@ def evaluate(rows):
     for row in selected:
         game_time[row['event_id']] = min(game_time.get(row['event_id'], row['captured_at_utc']), row['captured_at_utc'])
     ordered = sorted(game_time, key=lambda x: (game_time[x], x))
-    # Fixed whole-game chronological partition; not a substitute for a trained calibration artifact.
-    cutoff = max(1, int(len(ordered) * .7)) if ordered else 0
+    # Whole games are partitioned chronologically; never split checkpoints of one game.
+    # 60/20/20 is an audit split only: no calibrator is fitted on the final test slice.
+    n = len(ordered)
+    train_end = int(n * .6)
+    validation_end = int(n * .8)
+    train_ids = set(ordered[:train_end])
+    validation_ids = set(ordered[train_end:validation_end])
+    test_ids = set(ordered[validation_end:])
+    cutoff = max(1, int(n * .7)) if ordered else 0
     development = set(ordered[:cutoff])
     labeled = [x for x in selected if x.get('outcome')]
     return {'schema': 1, 'selection': 'first eligible checkpoint; nearest line to forecast center; no future line search',
         'selected_games': len(ordered), 'selected_checkpoints': len(selected),
         'unresolved_checkpoints': len(selected) - len(labeled), 'development_game_ids': ordered[:cutoff], 'test_game_ids': ordered[cutoff:],
+        'chronological_split': {'method': 'whole-game chronological 60/20/20',
+            'train_game_ids': ordered[:train_end], 'validation_game_ids': ordered[train_end:validation_end],
+            'test_game_ids': ordered[validation_end:],
+            'partitions': {name: {target: summarize([x for x in labeled if x['decision']['target'] == target and x['event_id'] in ids])
+                for target in ('match', 'quarter', 'half')}
+                for name, ids in [('train', train_ids), ('validation', validation_ids), ('test', test_ids)]}},
         'partitions': {name: {target: summarize([x for x in labeled if x['decision']['target'] == target and
             ((x['event_id'] in development) == is_dev)]) for target in ('match', 'quarter', 'half')}
             for name, is_dev in [('development', True), ('test', False)]},
         'promotion_allowed': False,
-        'limitations': ['No calibrator trained by this report', 'Multiple targets from one game remain correlated',
-                        'Sample size alone does not establish edge', 'ROI by class; shadow is not an executable recommendation']}
+        'limitations': ['No calibrator trained by this report; raw probabilities remain uncalibrated',
+                        'Chronological partitions are audit-only; a model-specific calibrator needs sufficient independent training data',
+                        'Multiple targets from one game remain correlated', 'Sample size alone does not establish edge',
+                        'CLV is unavailable unless a later quote for the same market/state is archived',
+                        'Four Factors are omitted whenever source denominators are missing',
+                        'ROI and drawdown are virtual unit diagnostics, not a staking recommendation']}
 
 
 def load_database(location):

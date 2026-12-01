@@ -222,13 +222,21 @@ def metrics():
         except (KeyError, TypeError, ValueError, OverflowError):
             skipped += 1
     bins = [{**b, 'mean_predicted': b['predicted_sum']/b['count'] if b['count'] else None,
-             'observed_frequency': b['observed_sum']/b['count'] if b['count'] else None}
+             'observed_frequency': b['observed_sum']/b['count'] if b['count'] else None,
+             'absolute_error': abs(b['predicted_sum']/b['count']-b['observed_sum']/b['count']) if b['count'] else None}
             for b in calibration]
+    populated = [b for b in bins if b['count']]
+    total = sum(b['count'] for b in populated)
+    ece = sum(b['count']*b['absolute_error'] for b in populated)/total if total else None
+    mce = max((b['absolute_error'] for b in populated), default=None)
     return {'labeled_forecasts': len(rows), 'scored_forecasts': len(brier), 'skipped_invalid_probabilities': skipped,
             'brier_score_multiclass': sum(brier)/len(brier) if brier else None,
             'log_loss_multiclass': sum(logloss)/len(logloss) if logloss else None,
-            'calibration': {'basis': 'selected-side confidence; pushes excluded', 'bins': bins},
-            'note': 'Metrics describe only independently labeled forecasts; empty metrics mean insufficient verified observations.'}
+            'calibration': {'basis': 'selected-side confidence; pushes excluded',
+                'ece': ece, 'mce': mce, 'populated_bins': len(populated), 'bins': bins},
+            'calibrator': {'method': 'none', 'status': 'not_fitted',
+                'reason': 'No independently separated calibration artifact; raw probabilities are not transformed'},
+            'note': 'ECE/MCE are descriptive only and are not a fitted calibrator. Metrics describe independently labeled forecasts only.'}
 
 
 def status():
