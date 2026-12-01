@@ -85,6 +85,10 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(coverage['unconfirmedFormats'], 1)
         self.assertEqual(coverage['unverifiedClocks'], 1)
         self.assertEqual(coverage['calculationErrors'], 0)
+        self.assertGreater(coverage['eventsWithMatchMarkets'], 0)
+        self.assertGreater(coverage['matchMarketLines'], 0)
+        self.assertEqual(coverage['eventsWithoutPeriodMarkets'], 3)
+        self.assertEqual(coverage['eventsWithoutPeriodProbabilityLines'], 3)
 
     def test_stale_and_unverified_never_emit_and_q3_never_emits_match_total(self):
         for change, age in [({'timer_semantics_verified': False}, 0), ({}, 100)]:
