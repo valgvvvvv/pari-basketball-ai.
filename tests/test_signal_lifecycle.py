@@ -285,6 +285,21 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                 headers={'X-Signal-Timestamp': ts, 'X-Signal-Signature': sig})
             self.assertEqual(response.status_code, 403)
 
+    def test_checkpoint_import_uses_one_bulk_transaction_not_per_row_register(self):
+        self.save()
+        state = life.export_state()
+        base = state['rows'][0]
+        state['rows'] = []
+        for i in range(120):
+            row = deepcopy(base)
+            row['id'] = f"bulk-{i}"
+            row['message_id'] = 1000+i
+            row['payload']['event'] = str(1000+i)
+            state['rows'].append(row)
+        with patch.object(life, 'register', side_effect=AssertionError('per-row connection')):
+            life.import_state(state)
+        self.assertEqual(len([r for r in life.rows() if r['id'].startswith('bulk-')]), 120)
+
     async def test_checkpoint_sync_does_not_wait_for_result_edit_lock(self):
         state = life.export_state()
         body = gzip.compress(json.dumps({'owner':'123','state':state},
