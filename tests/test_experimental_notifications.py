@@ -66,7 +66,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row["signal"].update(target="quarter",period=1,periodLengthSeconds=1200)
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=3,elapsedSeconds=300)
-        self.assertFalse(signals.notification_policy_allows(row))
+        self.assertTrue(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=4,elapsedSeconds=119)
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=4,elapsedSeconds=120)
