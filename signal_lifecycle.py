@@ -29,26 +29,44 @@ def pack(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
 
+_DB_INIT_LOCK = __import__('threading').Lock()
+_DB_INITIALIZED_PATHS = set()
+
+
 def connect():
     path = Path(os.environ.get('SIGNAL_LIFECYCLE_PATH', str(Path(tempfile.gettempdir())/'pari_signal_lifecycle.sqlite3')))
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=10)
-    db.execute('PRAGMA journal_mode=WAL')
-    db.execute('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, message_id INTEGER NOT NULL, sent_at REAL NOT NULL, payload TEXT NOT NULL, result TEXT, edited_hash TEXT)')
-    # One Telegram message may now contain several immutable forecast receipts.
-    db.execute('BEGIN IMMEDIATE')
-    schema = db.execute("SELECT sql FROM sqlite_master WHERE name='messages'").fetchone()[0]
-    if 'UNIQUE' in schema.upper():
-        db.execute('ALTER TABLE messages RENAME TO messages_legacy')
-        db.execute('CREATE TABLE messages (id TEXT PRIMARY KEY, message_id INTEGER NOT NULL, sent_at REAL NOT NULL, payload TEXT NOT NULL, result TEXT, edited_hash TEXT)')
-        db.execute('INSERT INTO messages SELECT * FROM messages_legacy')
-        db.execute('DROP TABLE messages_legacy')
-    db.commit()
-    db.execute('CREATE TABLE IF NOT EXISTS reports (cutoff REAL PRIMARY KEY, payload TEXT NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS evidence (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
-    db.execute("INSERT OR IGNORE INTO settings VALUES ('started_at', ?)", (str(now_ts()),))
-    db.commit()
+    key = str(path.resolve())
+    db = sqlite3.connect(path, timeout=30)
+    db.execute('PRAGMA busy_timeout=30000')
+    # Schema setup and WAL activation are write operations. Do them once per
+    # process/path, not on every read: the previous implementation took an
+    # IMMEDIATE write lock even for rows()/status() and raced the live collector.
+    if key not in _DB_INITIALIZED_PATHS:
+        try:
+            with _DB_INIT_LOCK:
+                if key not in _DB_INITIALIZED_PATHS:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    db.execute('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, message_id INTEGER NOT NULL, sent_at REAL NOT NULL, payload TEXT NOT NULL, result TEXT, edited_hash TEXT)')
+                    # One Telegram message may now contain several immutable forecast receipts.
+                    db.execute('BEGIN IMMEDIATE')
+                    schema_row = db.execute("SELECT sql FROM sqlite_master WHERE name='messages'").fetchone()
+                    schema = schema_row[0] if schema_row else ''
+                    if 'UNIQUE' in schema.upper():
+                        db.execute('ALTER TABLE messages RENAME TO messages_legacy')
+                        db.execute('CREATE TABLE messages (id TEXT PRIMARY KEY, message_id INTEGER NOT NULL, sent_at REAL NOT NULL, payload TEXT NOT NULL, result TEXT, edited_hash TEXT)')
+                        db.execute('INSERT INTO messages SELECT * FROM messages_legacy')
+                        db.execute('DROP TABLE messages_legacy')
+                    db.commit()
+                    db.execute('CREATE TABLE IF NOT EXISTS reports (cutoff REAL PRIMARY KEY, payload TEXT NOT NULL)')
+                    db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+                    db.execute('CREATE TABLE IF NOT EXISTS evidence (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+                    db.execute("INSERT OR IGNORE INTO settings VALUES ('started_at', ?)", (str(now_ts()),))
+                    db.commit()
+                    _DB_INITIALIZED_PATHS.add(key)
+        except Exception:
+            db.close()
+            raise
     return db
 
 
