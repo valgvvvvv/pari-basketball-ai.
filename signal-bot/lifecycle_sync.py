@@ -78,5 +78,6 @@ if __name__ == '__main__':
             'direction': signal.get('direction'),
             'result': outcome.get('state'),
             'total': outcome.get('total'),
+            'edited': bool(row.get('edited_hash')),
         })
     print('Recent settled signals:', json.dumps(recent_summary, ensure_ascii=False, sort_keys=True))
