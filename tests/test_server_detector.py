@@ -89,6 +89,35 @@ class DetectorTests(unittest.TestCase):
         self.assertGreater(coverage['matchMarketLines'], 0)
         self.assertEqual(coverage['eventsWithoutPeriodMarkets'], 3)
         self.assertEqual(coverage['eventsWithoutPeriodProbabilityLines'], 3)
+        self.assertEqual(coverage['eventsWithoutVerifiedPeriodMarkets'], 3)
+        self.assertEqual(coverage['verifiedPeriodMarkets'], 0)
+
+    def test_verified_pari_period_market_supplies_probability_line_when_raw_group_is_sparse(self):
+        event = dict(fixture(), period=2, clock='05:00', score=[42, 38],
+                     period_scores=[[20, 18], [22, 20]], match_elapsed_seconds=900,
+                     period_elapsed_seconds=300,
+                     verified_total_markets=[{'target': 'quarter', 'period': 2, 'line': 42.5,
+                                              'pricesVerified': True, 'overOdds': 1.9, 'underOdds': 1.9}])
+        data = {'events': [event], 'checked_at_utc': datetime.now(timezone.utc).isoformat()}
+        result = server_detector.calculate(data)
+        coverage = result['coverage']
+        self.assertEqual(coverage['eventsWithVerifiedPeriodMarkets'], 1)
+        self.assertEqual(coverage['eventsWithPeriodMarkets'], 1)
+        self.assertEqual(coverage['eventsWithPeriodProbabilityLines'], 1)
+        self.assertGreater(coverage['periodMarketLines'], 0)
+
+    def test_pari_child_kind_100402_maps_a_q2_market_without_a_text_label(self):
+        event = dict(fixture(), period=2, clock='05:00', score=[42, 38],
+                     period_scores=[[20, 18], [22, 20]], match_elapsed_seconds=900,
+                     period_elapsed_seconds=300,
+                     related_factor_groups=[{'kind': '100402', 'event_id': 'child-q2',
+                         'factors': [{'f': '930', 'pt': '42.5', 'v': '1.9'},
+                                     {'f': '931', 'pt': '42.5', 'v': '1.9'}]}])
+        data = {'events': [event], 'checked_at_utc': datetime.now(timezone.utc).isoformat()}
+        coverage = server_detector.calculate(data)['coverage']
+        self.assertEqual(coverage['eventsWithVerifiedPeriodMarkets'], 0)
+        self.assertEqual(coverage['eventsWithPeriodMarkets'], 1)
+        self.assertEqual(coverage['eventsWithPeriodProbabilityLines'], 1)
 
     def test_stale_and_unverified_never_emit_and_q3_never_emits_match_total(self):
         for change, age in [({'timer_semantics_verified': False}, 0), ({}, 100)]:
