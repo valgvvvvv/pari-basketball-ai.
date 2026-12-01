@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import time
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,14 +41,31 @@ def artifact():
     return ARTIFACT
 
 
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED_PATHS = set()
+
+
 def database():
     location = Path(os.environ.get('LEARNING_STATE_PATH', str(Path(tempfile.gettempdir())/'pari_learning.sqlite3')))
     location.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(location, timeout=10)
-    db.execute('PRAGMA journal_mode=WAL')
-    db.execute('CREATE TABLE IF NOT EXISTS observations (id TEXT PRIMARY KEY, captured REAL NOT NULL, payload TEXT NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS primary_evidence (event TEXT NOT NULL, period INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(event, period))')
-    db.commit()
+    key = str(location.resolve())
+    if not location.exists():
+        with _DB_INIT_LOCK:
+            _DB_INITIALIZED_PATHS.discard(key)
+    db = sqlite3.connect(location, timeout=30)
+    db.execute('PRAGMA busy_timeout=30000')
+    if key not in _DB_INITIALIZED_PATHS:
+        try:
+            with _DB_INIT_LOCK:
+                if key not in _DB_INITIALIZED_PATHS:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    db.execute('CREATE TABLE IF NOT EXISTS observations (id TEXT PRIMARY KEY, captured REAL NOT NULL, payload TEXT NOT NULL)')
+                    db.execute('CREATE TABLE IF NOT EXISTS primary_evidence (event TEXT NOT NULL, period INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(event, period))')
+                    db.commit()
+                    _DB_INITIALIZED_PATHS.add(key)
+        except Exception:
+            db.close()
+            raise
     return db
 
 
