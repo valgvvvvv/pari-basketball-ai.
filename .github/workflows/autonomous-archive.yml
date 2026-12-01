@@ -1,8 +1,14 @@
 name: Autonomous basketball archive collector
 
 on:
+  # The detector already wakes the free Render service every five minutes.
+  # Chain collection to that successful/failed completion instead of relying
+  # on a second independent cron schedule.
+  workflow_run:
+    workflows: ["Signal Telegram detector"]
+    types: [completed]
+    branches: [main]
   schedule:
-    - cron: "*/5 * * * *"
     - cron: "23 0 * * *"
   workflow_dispatch:
     inputs:
@@ -15,16 +21,6 @@ on:
         description: "Run optional UI acceptance checks after saving the snapshot"
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/autonomous-archive.yml"
-      - ".github/scripts/collect_live_with_models.cjs"
-      - ".github/scripts/publish_daily_archive.py"
-      - "static/app.js"
-      - "static/forecast-core.js"
-      - "static/index.html"
-      - "server.py"
 
 permissions:
   contents: read
@@ -36,7 +32,7 @@ concurrency:
 
 jobs:
   collect-live-snapshot:
-    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'publish') || github.event_name == 'push' || github.event.schedule == '*/5 * * * *'
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'publish') || github.event_name == 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
