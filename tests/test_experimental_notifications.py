@@ -145,7 +145,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(selected),2)
         self.assertEqual({(x["event"],x["signal"]["line"]) for x in selected},{("A",41.5),("B",46.5)})
         for row in selected:
-            row["origin"]={"period_count":4}
+            row["origin"]={"period_count":4,"period_length_seconds":600}
         fallback=signals.notification_cards({"researchCandidates":[],"calculationCandidates":selected})
         self.assertEqual(len(fallback),2)
         self.assertTrue(all(x["calculation_only"] for x in fallback))
