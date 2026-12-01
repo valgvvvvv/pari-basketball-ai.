@@ -633,12 +633,16 @@ async def results_once():
                 await telegram('editMessageText', chat_id=int(os.environ['SIGNAL_CHAT_ID']),
                                message_id=message_id, text=text,
                                link_preview_options={'is_disabled': True})
-                for row in group:
-                    await asyncio.to_thread(lifecycle.mark_edited, row['id'], text)
-            except Exception:
-                edit_failed = True
-                STATUS['result_edit_error'] = 'Telegram edit failed; retry scheduled'
-                continue
+            except Exception as exc:
+                # Telegram returns 400 when the current message already has
+                # exactly this text. Treat that idempotent no-op as success so
+                # stale local hashes after checkpoint restore do not retry forever.
+                if 'message is not modified' not in str(exc).lower() and 'message not modified' not in str(exc).lower():
+                    edit_failed = True
+                    STATUS['result_edit_error'] = 'Telegram edit failed; retry scheduled'
+                    continue
+            for row in group:
+                await asyncio.to_thread(lifecycle.mark_edited, row['id'], text)
     if not edit_failed:
         STATUS.pop('result_edit_error', None)
     counts = {}
