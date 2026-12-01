@@ -34,6 +34,14 @@ class JournalTests(unittest.TestCase):
         journal.record([self.row], 'source-hash')
         return journal.export_rows()[0]['id']
 
+    def test_schema_is_recreated_after_ephemeral_database_file_is_removed(self):
+        self.save()
+        Path(self.dbpath).unlink()
+        with closing(journal.connect()) as db:
+            names={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertTrue({'forecasts','outcomes','snapshots','labels','notifications'}.issubset(names))
+        self.assertEqual(journal.status()['forecasts'],0)
+
     def test_delivery_log_links_to_immutable_original_decision(self):
         identity = self.save()
         self.assertEqual(journal.export_rows(deliveries_only=True), [])
