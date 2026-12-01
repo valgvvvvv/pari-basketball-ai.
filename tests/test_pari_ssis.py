@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pari_ssis
+import httpx
 import pari_data
 import server
 
@@ -80,6 +81,18 @@ class StatisticsTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ssis_fallback_records_each_failed_host(self):
+        class OfflineClient:
+            async def get(self, *args, **kwargs):
+                raise httpx.ConnectError("network unavailable")
+        attempts = []
+        with self.assertRaises(httpx.ConnectError):
+            await pari_ssis.request_with_fallback(OfflineClient(), "eventReview", {"eventId": "x"}, attempts)
+        self.assertEqual(len(attempts), len(pari_ssis.BASES))
+        self.assertTrue(all(row["state"] == "http_error" for row in attempts))
+        self.assertEqual({row["host"] for row in attempts},
+                         {base.split("/")[2] for base in pari_ssis.BASES})
+
     async def test_match_centre_is_loaded_even_when_market_card_fails(self):
         d = json.loads(Path(__file__).with_name('pari_women_matchcentre_fixture.json').read_text(encoding='utf8'))
         payload = {'events':[d['event']], 'liveEventInfos':[d['live']]}
