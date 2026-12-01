@@ -357,32 +357,63 @@ def export_state():
 def import_state(state):
     if not state:
         return
-    if state.get('schema') != 1 or len(state.get('rows', [])) > 10000:
+    rows_in = state.get('rows', [])
+    if state.get('schema') != 1 or not isinstance(rows_in, list) or len(rows_in) > 10000:
         raise ValueError('Unsupported checkpoint')
-    for row in state.get('rows', []):
-        p = row['payload']
-        register({**p, 'forecast_id': row['id']}, row['message_id'], p['original_text'], row['sent_at'])
+    # Validate the whole payload before opening a write transaction. The old
+    # per-row register() loop opened and committed 600+ SQLite connections on
+    # every five-minute wake, which could exceed the checkpoint HTTP timeout.
+    normalized = []
+    for row in rows_in:
+        if not isinstance(row, dict):
+            raise ValueError('Invalid checkpoint row')
+        identity = str(row.get('id') or '')
+        payload = row.get('payload')
+        if not identity or not isinstance(payload, dict):
+            raise ValueError('Invalid checkpoint row')
+        signal = payload.get('signal')
+        message_id = row.get('message_id')
+        if (isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0
+                or not isinstance(payload.get('original_text'), str)
+                or not isinstance(payload.get('event'), str)
+                or not isinstance(payload.get('teams'), str)
+                or not isinstance(signal, dict)
+                or signal.get('target') not in ('match', 'quarter', 'half')
+                or signal.get('direction') not in ('ТБ', 'ТМ')
+                or isinstance(signal.get('line'), bool)
+                or not isinstance(signal.get('line'), (int, float))
+                or not math.isfinite(signal['line']) or signal['line'] < 0):
+            raise ValueError('Invalid checkpoint decision')
+        sent_at = row.get('sent_at')
+        if isinstance(sent_at, bool) or not isinstance(sent_at, (int, float)) or not math.isfinite(sent_at):
+            raise ValueError('Invalid checkpoint timestamp')
+        normalized.append((identity, message_id, float(sent_at), payload, row))
     db = connect()
     try:
-        for row in state.get('rows', []):
-            p = row['payload']
-            # Immutable ID collisions must never overwrite the original text.
-            old = db.execute('SELECT payload FROM messages WHERE id=?', (row['id'],)).fetchone()
-            if old and old[0] != pack(p):
-                raise ValueError('Conflicting original decision')
-            if row.get('result'):
-                current = db.execute('SELECT result FROM messages WHERE id=?', (row['id'],)).fetchone()
-                if current and not current[0]:
-                    db.execute('UPDATE messages SET result=?,edited_hash=? WHERE id=?',
-                        (pack(row['result']), row.get('edited_hash'), row['id']))
-        for cutoff, report in state.get('reports', {}).items():
-            old = db.execute('SELECT payload FROM reports WHERE cutoff=?', (float(cutoff),)).fetchone()
-            if not old or len(json.loads(old[0])['sent']) < len(report['sent']):
-                db.execute('INSERT OR REPLACE INTO reports VALUES (?,?)', (float(cutoff), pack(report)))
-        for key, value in state.get('evidence', {}).items():
-            db.execute('INSERT OR IGNORE INTO evidence VALUES (?,?)', (str(key), pack(value)))
-        if state.get('started_at'):
-            db.execute("UPDATE settings SET value=CAST(MIN(CAST(value AS REAL),?) AS TEXT) WHERE key='started_at'", (float(state['started_at']),))
-        db.commit()
+        with db:
+            for identity, message_id, sent_at, payload, row in normalized:
+                packed = pack(payload)
+                # Immutable ID collisions must never overwrite the original text.
+                old = db.execute('SELECT payload FROM messages WHERE id=?', (identity,)).fetchone()
+                if old and old[0] != packed:
+                    raise ValueError('Conflicting original decision')
+                if not old:
+                    db.execute('INSERT INTO messages VALUES (?,?,?,?,NULL,NULL)',
+                               (identity, message_id, sent_at, packed))
+                if row.get('result'):
+                    current = db.execute('SELECT result FROM messages WHERE id=?', (identity,)).fetchone()
+                    if current and not current[0]:
+                        db.execute('UPDATE messages SET result=?,edited_hash=? WHERE id=?',
+                                   (pack(row['result']), row.get('edited_hash'), identity))
+            for cutoff, report in state.get('reports', {}).items():
+                cutoff = float(cutoff)
+                old = db.execute('SELECT payload FROM reports WHERE cutoff=?', (cutoff,)).fetchone()
+                if not old or len(json.loads(old[0])['sent']) < len(report['sent']):
+                    db.execute('INSERT OR REPLACE INTO reports VALUES (?,?)', (cutoff, pack(report)))
+            for key, value in state.get('evidence', {}).items():
+                db.execute('INSERT OR IGNORE INTO evidence VALUES (?,?)', (str(key), pack(value)))
+            if state.get('started_at'):
+                db.execute("UPDATE settings SET value=CAST(MIN(CAST(value AS REAL),?) AS TEXT) WHERE key='started_at'",
+                           (float(state['started_at']),))
     finally:
         db.close()
