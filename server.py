@@ -3696,6 +3696,16 @@ async def _refresh_live_enrichment_background(events_snapshot):
                 "native_ids_present": sum(bool((e.get("raw") or {}).get("team1Id") and (e.get("raw") or {}).get("team2Id")) for e in events_snapshot),
                 "pari_ssis": pari_diagnostics,
                 "pari_ssis_states": count_states("pari_ssis_diagnostics"),
+                "pari_ssis_request_samples": [
+                    {
+                        "event_id": str(e.get("id")),
+                        "state": (e.get("pari_ssis_diagnostics") or {}).get("state"),
+                        "error": (e.get("pari_ssis_diagnostics") or {}).get("error"),
+                        "request_attempts": (e.get("pari_ssis_diagnostics") or {}).get("request_attempts", [])[:3],
+                    }
+                    for e in events_snapshot[:8]
+                    if (e.get("pari_ssis_diagnostics") or {}).get("request_attempts")
+                ],
                 "pari_ssis_identity_samples": [
                     {"event_id": str(e.get("id")), "reason": (e.get("pari_ssis_diagnostics") or {}).get("identity_reason"),
                      "fields": (e.get("pari_ssis_diagnostics") or {}).get("identity_fields")}

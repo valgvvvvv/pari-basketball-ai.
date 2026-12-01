@@ -50,7 +50,7 @@ def emit_diagnostic(event, payload, *, level=None):
                 "enabled", "notification_mode", "experimental_enabled", "state_persistent",
                 "daily_report_timezone", "daily_report_hour", "priority_cards",
                 "research_candidates", "selected", "queued", "decisions", "failures",
-                "sent_total", "detector_errors")
+                "sent_total", "detector_errors", "coverage")
         compact = {k: payload[k] for k in keys if k in payload and payload[k] is not None and not isinstance(payload[k], (list, dict))}
         if isinstance(payload.get("events"), list):
             compact["events"] = len(payload["events"])
