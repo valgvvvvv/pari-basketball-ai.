@@ -852,6 +852,9 @@ def normalize_match_text(value):
     value = repair_team_encoding(value)
     value = unicodedata.normalize("NFKD", value.casefold())
     value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    # Preserve common transliterations whose spelling differs from the literal
+    # character-by-character transliteration used below.
+    value = value.replace("лэдиес", "ladies").replace("ледиес", "ladies")
     value = value.translate(str.maketrans({
         "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e",
         "ж":"zh","з":"z","и":"i","й":"j","к":"k","л":"l","м":"m",
