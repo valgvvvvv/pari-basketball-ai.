@@ -2,6 +2,7 @@ import copy
 import os
 import sqlite3
 import tempfile
+from pathlib import Path
 import unittest
 from contextlib import closing
 from unittest.mock import patch
