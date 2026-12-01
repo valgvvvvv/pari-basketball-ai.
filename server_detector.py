@@ -14,8 +14,17 @@ globalThis.setInterval=()=>0;
 CALCULATE = """
 function serverPriorityCards(data){
  const cards=[],errors=[],evaluations=[],researchCandidates=[],modelBlockers=[];
- for(const original of data.events||[]){
+ const inputEvents=Array.isArray(data.events)?data.events:[];
+ const seenEventIds=new Set();
+ const coverage={eventsReceived:inputEvents.length,eventsProcessed:0,duplicateEvents:0,
+  eventsWithMatchForecast:0,eventsWithoutMatchForecast:0,
+  eventsWithPeriodForecast:0,eventsWithoutPeriodForecast:0,
+  unconfirmedFormats:0,unverifiedClocks:0,calculationErrors:0,blockersByReason:{}};
+ for(const original of inputEvents){
   const ev={...original,feed_checked_at_utc:data.checked_at_utc};
+  const eventId=String(ev.id??'');
+  if(eventId&&seenEventIds.has(eventId))coverage.duplicateEvents++;
+  if(eventId)seenEventIds.add(eventId);
   try {
   const info=inferPeriodLengthForForecast(ev),period=findLivePeriod(ev);
   const clock=/^(\\d{1,2}):([0-5]\\d)$/.exec(String(findLiveClock(ev)||""));
@@ -23,13 +32,20 @@ function serverPriorityCards(data){
   const halves=info?.periods===2&&info.seconds===1200;
   const valid=info&&[2,4].includes(info.periods)&&Number.isInteger(period)&&period>=1&&period<=info.periods&&
     Number.isFinite(elapsed)&&elapsed>=0&&elapsed<info.seconds;
+  coverage.eventsProcessed++;
+  if(!info||![2,4].includes(info.periods))coverage.unconfirmedFormats++;
+  if(!clock||!Number.isFinite(elapsed)||ev.timer_semantics_verified!==true)coverage.unverifiedClocks++;
   const matchWindow=valid&&info.periods===4&&period===4&&elapsed>=120;
   // Exact eligibility windows from evaluateSignals: avoid 100,000 match draws
   // for an event that cannot be considered by the server detector anyway.
   // Retain the period estimator at the final match horizon for sensitivity.
   const match=matchWindow?automaticForecast(ev):{ready:false,reason:valid?'Вне окна отбора матча':'Не подтверждён формат или таймер'};
   const quarter=automaticQuarterForecast(ev,match); // Cheap analytic calculation also retains rejected period checkpoints.
+  if(match.ready)coverage.eventsWithMatchForecast++;else coverage.eventsWithoutMatchForecast++;
+  if(quarter.ready)coverage.eventsWithPeriodForecast++;else coverage.eventsWithoutPeriodForecast++;
   const decisions=signalEvaluations(ev,match,quarter);
+  for(const decision of decisions)for(const reason of decision.reasonCodes||[])
+   coverage.blockersByReason[reason]=(coverage.blockersByReason[reason]||0)+1;
   for(const [target,f] of [['match',match],[isTwentyMinuteHalves(ev)?'half':'quarter',quarter]]){
    if(!f.ready||f.kind==='market_reference')modelBlockers.push({event:String(ev.id),target,reason:f.reason||'No game forecast'});
   }
@@ -53,10 +69,11 @@ function serverPriorityCards(data){
     label:priorityLabel(signal),signal,expires:Date.parse(data.checked_at_utc)+90000,
     context:[ev.league||'',(findLiveScore(ev)||[]).join(':'),livePeriodLabel(ev),findLiveClock(ev)].join(' · ')});
   }
-  } catch(error){errors.push({event:String(ev.id),error:String(error.message||error).slice(0,160)});}
+  } catch(error){coverage.calculationErrors++;errors.push({event:String(ev.id),error:String(error.message||error).slice(0,160)});}
  }
  return {cards:cards.sort((a,b)=>b.signal.probability-a.signal.probability||(a.event<b.event?-1:a.event>b.event?1:0)).slice(0,3),
   researchCandidates:researchCandidates.sort((a,b)=>b.signal.rankingProbability-a.signal.rankingProbability||(a.event<b.event?-1:a.event>b.event?1:0)),
+  coverage,
   diagnostics:{...PARIForecastCore.summarizeSignals(evaluations.map(x=>x.decision)),modelBlockers},evaluations,errors};
 }
 """
