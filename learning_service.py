@@ -24,6 +24,11 @@ def release_asset_url(asset):
         raise ValueError('Unexpected model asset URL')
     return url
 
+def fresh_release_asset_url(asset, nonce=None):
+    """Bust stale cached 302 redirects to short-lived GitHub release-asset JWT URLs."""
+    stamp = int(nonce if nonce is not None else time.time()*1000)
+    return release_asset_url(asset) + '?cache_bust=' + str(stamp)
+
 
 def artifact():
     global ARTIFACT
@@ -290,7 +295,7 @@ async def refresh_loop():
         phase = 'release_metadata'
         try:
             async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
-                response = await client.get('https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/tags/learning-models', headers={'Accept':'application/vnd.github+json'})
+                response = await client.get('https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/tags/learning-models', headers={'Accept':'application/vnd.github+json','Cache-Control':'no-cache','Pragma':'no-cache'})
                 if response.status_code == 404:
                     emit_diagnostic("LEARNING_MODEL_REFRESH", {
                         "model_diagnostics": {"status": "no_release", "fallback_version": artifact().get("version")}
@@ -301,10 +306,10 @@ async def refresh_loop():
                 assets = [r for r in response.json().get('assets', []) if r.get('name', '').startswith('learning-model-') and r.get('name', '').endswith('.json') and r.get('size', 0) <= 2_000_000]
                 if assets:
                     latest = max(assets, key=lambda r: r['created_at'])
-                    url = release_asset_url(latest)
+                    url = fresh_release_asset_url(latest)
                     phase = 'asset_download'
                     raw = bytearray()
-                    async with client.stream('GET', url, headers={'Accept':'application/octet-stream'}) as result:
+                    async with client.stream('GET', url, headers={'Accept':'application/octet-stream','Cache-Control':'no-cache','Pragma':'no-cache'}) as result:
                         result.raise_for_status()
                         async for chunk in result.aiter_bytes():
                             raw.extend(chunk)
@@ -355,4 +360,4 @@ async def refresh_loop():
                     "fallback_version": artifact().get('version')
                 }
             })
-        await asyncio.sleep(3600)
+        await asyncio.sleep(300 if UPDATE_ERROR else 3600)
