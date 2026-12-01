@@ -11,7 +11,7 @@ from server import (PARI_COMPETITION_FORMATS, _PARI_TIMER_OBSERVATIONS, _pari_no
 class PariTimerNormalizationTests(unittest.TestCase):
     def test_euroleague_format_is_available_before_observing_a_period_boundary(self):
         rule = PARI_COMPETITION_FORMATS["37222"]
-        result = _pari_normalize_match_timer_against_period(1708, 3, rule["period_length_seconds"], rule["period_count"])
+        result = _pari_normalize_match_timer_against_period(1708, 3, rule["period_length_seconds"], rule["period_count"], verified_direction="up", snapshot_count=2)
         self.assertEqual(result["period_remaining_seconds"], 92)
         self.assertTrue(result["timer_semantics_verified"])
 
@@ -73,22 +73,36 @@ class PariTimerNormalizationTests(unittest.TestCase):
         self.assertEqual(_pari_period_from_match_timer(1183, 600, 4, "down"), 3)
 
 
+    def test_cumulative_match_timer_requires_sequential_direction_evidence(self):
+        self.assertIsNone(_pari_normalize_match_timer_against_period(1651, 3, 600, 4))
+        first = self.normalize("match", 1651, 3, 1000)
+        self.assertFalse(first["timer_semantics_verified"])
+        second = self.normalize("match", 1661, 3, 1010)
+        self.assertTrue(second["timer_semantics_verified"])
+        self.assertEqual(second["timer_snapshot_count"], 2)
+        checked = _pari_normalize_match_timer_against_period(
+            1661, 3, 600, 4, verified_direction="up",
+            snapshot_count=second["timer_snapshot_count"])
+        self.assertTrue(checked["timer_semantics_verified"])
+        self.assertEqual(checked["period_remaining_seconds"], 139)
+        self.assertEqual(checked["timer_snapshot_count"], 2)
+
     def test_match_clock_and_quarter_timeline_verify_up_direction(self):
-        result = _pari_normalize_match_timer_against_period(1651, 3, 600, 4)
+        result = _pari_normalize_match_timer_against_period(1651, 3, 600, 4, verified_direction="up", snapshot_count=2)
         self.assertTrue(result["timer_semantics_verified"])
         self.assertEqual(result["timer_observed_direction"], "up")
         self.assertEqual(result["period_elapsed_seconds"], 451)
         self.assertEqual(result["period_remaining_seconds"], 149)
 
     def test_match_clock_and_quarter_timeline_verify_down_direction(self):
-        result = _pari_normalize_match_timer_against_period(1183, 3, 600, 4)
+        result = _pari_normalize_match_timer_against_period(1183, 3, 600, 4, verified_direction="down", snapshot_count=2)
         self.assertTrue(result["timer_semantics_verified"])
         self.assertEqual(result["timer_observed_direction"], "down")
         self.assertEqual(result["period_elapsed_seconds"], 17)
         self.assertEqual(result["period_remaining_seconds"], 583)
 
     def test_exact_quarter_boundary_is_usable_without_guessing_direction(self):
-        result = _pari_normalize_match_timer_against_period(1200, 3, 600, 4)
+        result = _pari_normalize_match_timer_against_period(1200, 3, 600, 4, verified_direction="up", snapshot_count=2)
         self.assertTrue(result["timer_semantics_verified"])
         self.assertEqual(result["timer_observed_direction"], "boundary")
         self.assertFalse(result["timer_direction_semantics_verified"])
@@ -109,7 +123,7 @@ class PariTimerNormalizationTests(unittest.TestCase):
 
 
     def test_overtime_clock_is_verified_after_regulation(self):
-        result = _pari_normalize_match_timer_against_period(2477, 4, 600, 4)
+        result = _pari_normalize_match_timer_against_period(2477, 4, 600, 4, verified_direction="up", snapshot_count=2)
         self.assertTrue(result["timer_semantics_verified"])
         self.assertEqual(result["timer_scope"], "overtime")
         self.assertEqual(result["overtime_period_index"], 1)
@@ -117,19 +131,19 @@ class PariTimerNormalizationTests(unittest.TestCase):
         self.assertEqual(result["period_remaining_seconds"], 223)
 
     def test_second_overtime_period_is_normalized(self):
-        result = _pari_normalize_match_timer_against_period(2720, 4, 600, 4)
+        result = _pari_normalize_match_timer_against_period(2720, 4, 600, 4, verified_direction="up", snapshot_count=2)
         self.assertEqual(result["overtime_period_index"], 2)
         self.assertEqual(result["period_elapsed_seconds"], 20)
         self.assertEqual(result["period_remaining_seconds"], 280)
 
 
     def test_first_quarter_match_clock_is_verified(self):
-        result = _pari_normalize_match_timer_against_period(693, 1, 720, 4)
+        result = _pari_normalize_match_timer_against_period(693, 1, 720, 4, verified_direction="up", snapshot_count=2)
         self.assertTrue(result["timer_semantics_verified"])
         self.assertEqual(result["period_remaining_seconds"], 27)
 
     def test_second_quarter_match_clock_is_verified(self):
-        result = _pari_normalize_match_timer_against_period(781, 2, 600, 4)
+        result = _pari_normalize_match_timer_against_period(781, 2, 600, 4, verified_direction="up", snapshot_count=2)
         self.assertTrue(result["timer_semantics_verified"])
         self.assertEqual(result["period_remaining_seconds"], 419)
 
