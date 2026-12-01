@@ -101,7 +101,7 @@ def experimental_cards(result):
         return []
     selected = []
     rejected = {}
-    blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended', 'overtime'}
+    blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended', 'overtime', 'calibration', 'validation', 'context', 'regime', 'edge'}
     candidates = result.get('researchCandidates', [])
     for card in candidates:
         signal = card.get('signal', {})
@@ -112,6 +112,10 @@ def experimental_cards(result):
             reasons.append('time_or_format_policy')
         if signal.get('watchlist') is not True:
             reasons.append('not_site_watchlist')
+        if signal.get('calibrated') is not True:
+            reasons.append('probabilities_not_calibrated')
+        if signal.get('independentValidation') is not True:
+            reasons.append('independent_validation_missing')
         # A robust Telegram signal must have a verified, current market on both sides.
         # Unverified market context is allowed only through the separately labeled
         # calculation_direction_cards() preliminary fallback.
