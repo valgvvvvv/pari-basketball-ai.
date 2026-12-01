@@ -1633,6 +1633,14 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     new RegExp("\\b"+period+"\\s*[-–.]?\\s*(?:я|й|ая|ый)?\\s*четверт\\w*","i"),
     new RegExp("четверт\\w*\\s*"+period+"\\b","i")
   ];
+  const halfPatterns=[
+    new RegExp("\\bhalf\\s*"+period+"\\b","i"),
+    new RegExp("\\b"+period+"\\s*(?:st|nd)?\\s*half\\b","i"),
+    new RegExp("\\b"+period+"\\s*[-–.]?\\s*(?:й|я|ый|ая)?\\s*тайм\\w*","i"),
+    new RegExp("тайм\\w*\\s*"+period+"\\b","i")
+  ];
+  const targetPatterns=isHalf?halfPatterns:quarterPatterns;
+  const maxPeriod=isHalf?2:4;
   const seenMarketObjects=new Set();
   const walkQuarterMarkets=(node,contextLabel="",contextPeriod=null,depth=0)=>{
     if(!node||typeof node!=="object"||depth>8||seenMarketObjects.has(node))return;
@@ -1641,9 +1649,13 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     const ownLabel=String(node.name||node.kindName||node.marketName||node.market_name||node.typeName||node.description||"");
     const label=ownLabel||contextLabel;
     const rawPeriod=node.period??node.periodNumber??node.period_number??node.quarter??node.quarterNumber??node.quarter_number;
-    const explicit=rawPeriod==null?contextPeriod:Number(rawPeriod);
-    const isTargetPeriod=Number.isInteger(period)&&period>=1&&period<=4&&
-      (explicit===period||(!Number.isInteger(explicit)&&quarterPatterns.some(rx=>rx.test(label))));
+    const rawKind=String(node.kind??node.kindId??node.kind_id??"");
+    const kindPeriod=isHalf
+      ? (/^10030[12]$/.test(rawKind)?Number(rawKind.slice(-1)):null)
+      : (/^10040[1-4]$/.test(rawKind)?Number(rawKind.slice(-1)):null);
+    const explicit=rawPeriod==null?(contextPeriod??kindPeriod):Number(rawPeriod);
+    const isTargetPeriod=Number.isInteger(period)&&period>=1&&period<=maxPeriod&&
+      (explicit===period||(!Number.isInteger(explicit)&&targetPatterns.some(rx=>rx.test(label))));
     if((ev.quarter_total_factor_sides?.[String(node.f)]||["930","931"].includes(String(node.f)))&&isTargetPeriod){
       const line=node.pt!=null?Number(node.pt):NaN;
       if(Number.isFinite(line)&&line>=20&&line<100&&Math.abs(line*2-Math.round(line*2))<=1e-8){
@@ -1662,8 +1674,10 @@ function automaticQuarterForecast(ev,matchForecast=null) {
         walkQuarterMarkets(child,label,explicit,depth+1);
     }
   };
-  for(const root of isHalf?[]:[ev.related_factor_groups,ev.related_factors,ev.factors,ev.related_events,ev.match_total_candidates])
-    walkQuarterMarkets(root);
+  const marketRoots=isHalf
+    ? [ev.related_factor_groups,ev.related_factors,ev.related_events]
+    : [ev.related_factor_groups,ev.related_factors,ev.factors,ev.related_events,ev.match_total_candidates];
+  for(const root of marketRoots)walkQuarterMarkets(root);
   let projection=null,source="",elapsedMinutes=null,observed=current,posterior=null,poisson=null;
   if(!Number.isFinite(current))
     return {ready:false,target,reason:isHalf?"нет подтверждённого счёта текущего тайма":"нет подтверждённого счёта текущей четверти"};
