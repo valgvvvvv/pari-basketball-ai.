@@ -72,6 +72,20 @@ class DetectorTests(unittest.TestCase):
         self.assertFalse(result['researchCandidates'][0]['signal']['marketReady'])
         self.assertGreater(result['diagnostics']['evaluatedLines'], 0)
 
+    def test_coverage_counts_every_received_event_and_explains_missing_forecasts(self):
+        events = [fixture(), {'id': 'missing-format-and-clock', 'team1': 'A', 'team2': 'B',
+                              'period': 1, 'clock': None, 'timer_semantics_verified': False}, fixture()]
+        data = {'events': events, 'checked_at_utc': datetime.now(timezone.utc).isoformat()}
+        coverage = server_detector.calculate(data)['coverage']
+        self.assertEqual(coverage['eventsReceived'], 3)
+        self.assertEqual(coverage['eventsProcessed'], 3)
+        self.assertEqual(coverage['duplicateEvents'], 1)
+        self.assertEqual(coverage['eventsWithMatchForecast'], 2)
+        self.assertEqual(coverage['eventsWithoutMatchForecast'], 1)
+        self.assertEqual(coverage['unconfirmedFormats'], 1)
+        self.assertEqual(coverage['unverifiedClocks'], 1)
+        self.assertEqual(coverage['calculationErrors'], 0)
+
     def test_stale_and_unverified_never_emit_and_q3_never_emits_match_total(self):
         for change, age in [({'timer_semantics_verified': False}, 0), ({}, 100)]:
             data = {'events': [dict(fixture(), **change)], 'checked_at_utc': (datetime.now(timezone.utc)-timedelta(seconds=age)).isoformat()}
