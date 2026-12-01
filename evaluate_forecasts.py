@@ -96,19 +96,36 @@ def evaluate(rows):
     for row in selected:
         game_time[row['event_id']] = min(game_time.get(row['event_id'], row['captured_at_utc']), row['captured_at_utc'])
     ordered = sorted(game_time, key=lambda x: (game_time[x], x))
-    # Fixed whole-game chronological partition; not a substitute for a trained calibration artifact.
-    cutoff = max(1, int(len(ordered) * .7)) if ordered else 0
+    # Whole games are partitioned chronologically; never split checkpoints of one game.
+    # 60/20/20 is an audit split only: no calibrator is fitted on the final test slice.
+    n = len(ordered)
+    train_end = int(n * .6)
+    validation_end = int(n * .8)
+    train_ids = set(ordered[:train_end])
+    validation_ids = set(ordered[train_end:validation_end])
+    test_ids = set(ordered[validation_end:])
+    cutoff = max(1, int(n * .7)) if ordered else 0
     development = set(ordered[:cutoff])
     labeled = [x for x in selected if x.get('outcome')]
     return {'schema': 1, 'selection': 'first eligible checkpoint; nearest line to forecast center; no future line search',
         'selected_games': len(ordered), 'selected_checkpoints': len(selected),
         'unresolved_checkpoints': len(selected) - len(labeled), 'development_game_ids': ordered[:cutoff], 'test_game_ids': ordered[cutoff:],
+        'chronological_split': {'method': 'whole-game chronological 60/20/20',
+            'train_game_ids': ordered[:train_end], 'validation_game_ids': ordered[train_end:validation_end],
+            'test_game_ids': ordered[validation_end:],
+            'partitions': {name: {target: summarize([x for x in labeled if x['decision']['target'] == target and x['event_id'] in ids])
+                for target in ('match', 'quarter', 'half')}
+                for name, ids in [('train', train_ids), ('validation', validation_ids), ('test', test_ids)]}},
         'partitions': {name: {target: summarize([x for x in labeled if x['decision']['target'] == target and
             ((x['event_id'] in development) == is_dev)]) for target in ('match', 'quarter', 'half')}
             for name, is_dev in [('development', True), ('test', False)]},
         'promotion_allowed': False,
-        'limitations': ['No calibrator trained by this report', 'Multiple targets from one game remain correlated',
-                        'Sample size alone does not establish edge', 'ROI by class; shadow is not an executable recommendation']}
+        'limitations': ['No calibrator trained by this report; raw probabilities remain uncalibrated',
+                        'Chronological partitions are audit-only; a model-specific calibrator needs sufficient independent training data',
+                        'Multiple targets from one game remain correlated', 'Sample size alone does not establish edge',
+                        'CLV is unavailable unless a later quote for the same market/state is archived',
+                        'Four Factors are omitted whenever source denominators are missing',
+                        'ROI and drawdown are virtual unit diagnostics, not a staking recommendation']}
 
 
 def load_database(location):
