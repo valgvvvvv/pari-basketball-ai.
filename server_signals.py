@@ -64,29 +64,30 @@ def notification_mode():
 
 
 def notification_policy_allows(card):
-    """Hard server-side market/time policy shared by selection and delivery."""
+    """Allow a clearly labeled virtual calculation for every verified live period."""
     signal = card.get('signal') or {}
     target = signal.get('target')
     period = signal.get('period')
     origin = card.get('origin') or {}
     period_count = origin.get('period_count')
-    if period_count != 4:
-        return False
     elapsed = signal.get('elapsedSeconds')
     length = signal.get('periodLengthSeconds')
+    origin_length = origin.get('period_length_seconds')
     if (isinstance(elapsed, bool) or not isinstance(elapsed, (int, float)) or
             isinstance(length, bool) or not isinstance(length, (int, float)) or
+            isinstance(origin_length, bool) or not isinstance(origin_length, (int, float)) or
             not math.isfinite(elapsed) or not math.isfinite(length) or
+            not math.isfinite(origin_length) or length != origin_length or
             elapsed < 0 or elapsed >= length):
         return False
-    # marketReady is a disclosure flag, not a delivery gate. The watchlist
-    # already selects robust directions; missing market prices/rules are
-    # explicitly disclosed in the Telegram message instead of silently dropped.
     if target == 'quarter':
-        return (isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4
-                and 240 <= elapsed <= 480)
+        return (period_count == 4 and length in (600, 720) and
+                isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4)
+    if target == 'half':
+        return (period_count == 2 and length == 1200 and
+                isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 2)
     if target == 'match':
-        return period == 4 and elapsed >= 120
+        return period_count == 4 and period == 4 and elapsed >= 120
     return False
 
 
@@ -139,13 +140,13 @@ def calculation_direction_cards(result):
     """Central site calculation directions, clearly labeled as preliminary fallback."""
     # Mirror the site's selectCalculatedDirections blockers. Threshold and edge
     # are warnings shown in Telegram, not hidden selection gates for a calculation.
-    blocked = {'data', 'preliminary', 'probabilities', 'rules',
+    blocked = {'data', 'probabilities', 'rules',
                'overtime', 'prices', 'quote', 'suspended'}
     grouped = {}
     for row in result.get('evaluations', []):
         signal = row.get('decision') or {}
         target = signal.get('target')
-        if target not in ('quarter', 'match') or signal.get('calculationAvailable') is not True:
+        if target not in ('quarter', 'half', 'match') or signal.get('calculationAvailable') is not True:
             continue
         if blocked.intersection(signal.get('reasonCodes') or []):
             continue
@@ -192,18 +193,30 @@ def notification_cards(result):
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
     robust = experimental_cards(result)
-    if robust:
-        return robust
-    fallback = [card for card in result.get('calculationCandidates', [])
-                if notification_policy_allows(card)]
+    covered = {
+        (str(card.get('event')), (card.get('signal') or {}).get('target'),
+         (card.get('signal') or {}).get('period'))
+        for card in robust
+    }
+    fallback = [
+        card for card in result.get('calculationCandidates', [])
+        if notification_policy_allows(card) and
+        (str(card.get('event')), (card.get('signal') or {}).get('target'),
+         (card.get('signal') or {}).get('period')) not in covered
+    ]
+    selected = robust + [{**card, 'experimental': True, 'calculation_only': True}
+                         for card in fallback]
     STATUS['selection_diagnostics'] = {
-        'mode': 'calculation_fallback' if fallback else 'no_eligible_signal',
+        'mode': ('experimental_watchlist_plus_calculation_fallback' if robust and fallback else
+                 'experimental_watchlist' if robust else
+                 'calculation_fallback' if fallback else 'no_eligible_signal'),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
-        'selected': len(fallback), 'market_readiness_required': False,
-        'robust_watchlist_empty': True,
+        'robust_selected': len(robust), 'calculation_fallback_selected': len(fallback),
+        'selected': len(selected), 'market_readiness_required': not bool(fallback),
+        'robust_watchlist_empty': not bool(robust),
     }
-    return [{**card, 'experimental': True, 'calculation_only': True} for card in fallback]
+    return selected
 
 
 def message_for(card):

@@ -19,7 +19,7 @@ spec.loader.exec_module(signals)
 def card(event="1"):
     return {"event":event,"forecast_id":"saved-test-forecast-"+event,"teams":"Team A — Team B","context":"50:48 · Q3 · 04:00",
             "expires":time.time()*1000+60000,
-            "origin":{"period_count":4},"signal":{"target":"quarter","period":3,"elapsedSeconds":360,"periodLengthSeconds":600,"line":44.5,"direction":"ТМ",
+            "origin":{"period_count":4,"period_length_seconds":600},"signal":{"target":"quarter","period":3,"elapsedSeconds":360,"periodLengthSeconds":600,"line":44.5,"direction":"ТМ",
                       "probability":.72,"rankingProbability":.68,"marketReady":True,"watchlist":True,
                       "priority":False,"calibrated":False,"reasonCodes":["calibration","validation"],
                       "robustness":{"available":True,"directionStable":True,"probabilityMin":.68}}}
@@ -46,14 +46,24 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         for suffix in ('', '-wal', '-shm'):
             Path(str(self.lifecycle_path)+suffix).unlink(missing_ok=True)
 
-    def test_hard_delivery_policy_checks_format_target_and_exact_clock_window(self):
+    def test_virtual_delivery_policy_covers_all_verified_periods(self):
         row=card()
-        for elapsed, allowed in [(239,False),(240,True),(480,True),(481,False)]:
+        for elapsed in (0, 1, 239, 240, 480, 599):
             row["signal"]["elapsedSeconds"]=elapsed
-            self.assertEqual(signals.notification_policy_allows(row),allowed,str(elapsed))
-        row=card(); row["signal"].update(target="half",period=1)
+            self.assertTrue(signals.notification_policy_allows(row),str(elapsed))
+        row=card(); row["signal"]["elapsedSeconds"]=600
         self.assertFalse(signals.notification_policy_allows(row))
-        row=card(); row["origin"]["period_count"]=2
+        row=card(); row["signal"].update(period=5)
+        self.assertFalse(signals.notification_policy_allows(row))
+        row=card(); row["origin"].update(period_count=2,period_length_seconds=1200)
+        row["signal"].update(target="half",period=1,periodLengthSeconds=1200,elapsedSeconds=0)
+        self.assertTrue(signals.notification_policy_allows(row))
+        row["signal"].update(period=2,elapsedSeconds=1199)
+        self.assertTrue(signals.notification_policy_allows(row))
+        row["signal"]["elapsedSeconds"]=1200
+        self.assertFalse(signals.notification_policy_allows(row))
+        row=card(); row["origin"].update(period_count=2,period_length_seconds=1200)
+        row["signal"].update(target="quarter",period=1,periodLengthSeconds=1200)
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=3,elapsedSeconds=300)
         self.assertFalse(signals.notification_policy_allows(row))
@@ -61,6 +71,9 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=4,elapsedSeconds=120)
         self.assertTrue(signals.notification_policy_allows(row))
+        row=card(); row["origin"]["period_length_seconds"]=720
+        row["signal"]["periodLengthSeconds"]=600
+        self.assertFalse(signals.notification_policy_allows(row))
 
     def test_explicit_opt_in_and_label(self):
         row=card(); result={"researchCandidates":[row]}
@@ -84,6 +97,31 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card()
         self.assertEqual(len(signals.experimental_cards({"researchCandidates":[row]})),1)
 
+    def test_robust_watchlist_and_preliminary_fallback_cover_different_events(self):
+        robust = card("A")
+        fallback = {
+            "event": "B", "teams": "Home — Away", "context": "Q1 · 09:20",
+            "origin": {"period_count": 4, "period_length_seconds": 600},
+            "signal": {"target": "quarter", "period": 1, "elapsedSeconds": 40,
+                       "periodLengthSeconds": 600, "line": 40.5, "direction": "ТБ",
+                       "probability": .58, "calculationAvailable": True,
+                       "reasonCodes": ["preliminary", "context", "calibration", "validation"],
+                       "marketReady": False},
+            "calculation_only": True,
+        }
+        selected = signals.notification_cards({
+            "researchCandidates": [robust],
+            "calculationCandidates": [fallback],
+        })
+        self.assertEqual({row["event"] for row in selected}, {"A", "B"})
+        by_event = {row["event"]: row for row in selected}
+        self.assertFalse(by_event["A"].get("calculation_only", False))
+        self.assertTrue(by_event["B"]["calculation_only"])
+        self.assertFalse(by_event["B"]["signal"].get("priority", False))
+        self.assertFalse(by_event["B"]["signal"].get("calibrated", False))
+        self.assertIn("не калибрована", signals.message_for(by_event["B"]))
+        self.assertIn("не уверенный сигнал", signals.message_for(by_event["B"]))
+
     def test_unstable_or_low_probability_is_not_selected(self):
         for value in [.64,float("nan"),True,None]:
             row=card(); row["signal"]["robustness"]["probabilityMin"]=value
@@ -102,12 +140,12 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
                     "decision":{"target":"quarter","period":3,"elapsedSeconds":360,
                         "periodLengthSeconds":600,"line":line,"direction":"ТМ",
                         "probability":probability,"calculationAvailable":True,
-                        "reasonCodes":["context","calibration","validation"]}})
+                        "reasonCodes":["context","calibration","validation","preliminary"]}})
         selected=signals.calculation_direction_cards({"evaluations":rows})
         self.assertEqual(len(selected),2)
         self.assertEqual({(x["event"],x["signal"]["line"]) for x in selected},{("A",41.5),("B",46.5)})
         for row in selected:
-            row["origin"]={"period_count":4}
+            row["origin"]={"period_count":4,"period_length_seconds":600}
         fallback=signals.notification_cards({"researchCandidates":[],"calculationCandidates":selected})
         self.assertEqual(len(fallback),2)
         self.assertTrue(all(x["calculation_only"] for x in fallback))
