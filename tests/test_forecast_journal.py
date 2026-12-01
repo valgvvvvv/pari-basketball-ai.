@@ -116,6 +116,9 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(len(populated), 1)
         self.assertAlmostEqual(populated[0]['mean_predicted'], 0.7)
         self.assertAlmostEqual(populated[0]['observed_frequency'], 1.0)
+        self.assertAlmostEqual(report['calibration']['ece'], 0.3)
+        self.assertAlmostEqual(report['calibration']['mce'], 0.3)
+        self.assertEqual(report['calibrator']['status'], 'not_fitted')
 
     def test_model_versions_are_not_pooled(self):
         self.save()
