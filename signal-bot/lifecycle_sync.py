@@ -54,5 +54,13 @@ if __name__ == '__main__':
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding='utf-8')
     temporary.replace(path)
-    print('Signal checkpoint saved:', len(result.get('rows', [])), 'messages;',
+    rows = result.get('rows', [])
+    result_counts = {}
+    for row in rows:
+        state = (row.get('result') or {}).get('state', 'pending')
+        result_counts[state] = result_counts.get(state, 0) + 1
+    print('Signal checkpoint saved:', len(rows), 'messages;',
           len(result.get('reports', {})), 'report windows')
+    print('Signal result states:', json.dumps(result_counts, ensure_ascii=False, sort_keys=True),
+          '; graded:', sum(v for k, v in result_counts.items() if k != 'pending'),
+          '; pending:', result_counts.get('pending', 0))
