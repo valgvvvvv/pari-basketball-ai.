@@ -9,6 +9,8 @@ import time
 import urllib.request
 import urllib.error
 
+import signal_lifecycle
+
 
 def sync(state=None, opener=None, sleep=time.sleep):
     token, owner = os.environ['SIGNAL_BOT_TOKEN'], os.environ['SIGNAL_CHAT_ID']
@@ -64,12 +66,17 @@ if __name__ == '__main__':
     print('Signal result states:', json.dumps(result_counts, ensure_ascii=False, sort_keys=True),
           '; graded:', sum(v for k, v in result_counts.items() if k != 'pending'),
           '; pending:', result_counts.get('pending', 0))
+    groups_by_message = {}
+    for row in rows:
+        groups_by_message.setdefault(row.get('message_id'), []).append(row)
     recent_results = sorted((row for row in rows if row.get('result')),
                             key=lambda row: float(row.get('sent_at') or 0), reverse=True)[:8]
     recent_summary = []
     for row in recent_results:
         signal = (row.get('payload') or {}).get('signal') or {}
         outcome = row.get('result') or {}
+        group = groups_by_message.get(row.get('message_id'), [row])
+        expected_hash = signal_lifecycle.edit_hash(signal_lifecycle.group_text(group))
         recent_summary.append({
             'event': (row.get('payload') or {}).get('event'),
             'target': signal.get('target'),
@@ -78,6 +85,6 @@ if __name__ == '__main__':
             'direction': signal.get('direction'),
             'result': outcome.get('state'),
             'total': outcome.get('total'),
-            'edited': bool(row.get('edited_hash')),
+            'telegram_result_edit_confirmed': all(item.get('edited_hash') == expected_hash for item in group),
         })
     print('Recent settled signals:', json.dumps(recent_summary, ensure_ascii=False, sort_keys=True))
