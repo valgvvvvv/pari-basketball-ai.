@@ -2127,7 +2127,7 @@ async function refreshResearchMetrics(){
     const response=await fetch('/api/research/metrics',{cache:'no-store'});
     if(!response.ok)throw Error('HTTP '+response.status);
     const data=await response.json();
-    const fmt=v=>Number.isFinite(Number(v))?Number(v).toFixed(4):'н/д';
+    const fmt=v=>v==null||!Number.isFinite(Number(v))?'н/д':Number(v).toFixed(4);
     const bins=(data.calibration?.bins||[]).filter(x=>x.count>0);
     const curve=bins.length?bins.map(x=>Math.round(x.mean_predicted*100)+'%→'+Math.round(x.observed_frequency*100)+'% (n='+x.count+')').join('; '):'недостаточно данных для калибровочной кривой';
     if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики по независимо подтверждённым исходам: Brier '+fmt(data.brier_score_multiclass)+' · Log loss '+fmt(data.log_loss_multiclass)+' · проверено '+data.scored_forecasts+'/'+data.labeled_forecasts+'. Калибровка выбранного направления: '+curve+'. Push исключены из directional calibration.';
