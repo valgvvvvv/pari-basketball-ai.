@@ -210,10 +210,13 @@ def metrics():
             brier.append(sum((p-y)**2 for p,y in zip(probs,truth)))
             logloss.append(-math.log(max(eps, probs[truth.index(1.0)])))
             if actual != line:
-                confidence = p_over if actual > line else p_under
                 observed = 1.0 if (p_over >= p_under) == (actual > line) else 0.0
-                # Directional reliability is based on the probability of the side selected by the model.
-                selected = max(p_over, p_under)
+                # Condition on a non-push outcome before binning directional confidence.
+                directional_mass = p_over + p_under
+                if directional_mass <= 0:
+                    skipped += 1
+                    continue
+                selected = max(p_over, p_under) / directional_mass
                 bucket = min(9, int(selected*10))
                 calibration[bucket]['count'] += 1
                 calibration[bucket]['predicted_sum'] += selected
