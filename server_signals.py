@@ -192,35 +192,26 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
+    """Only the fully gated research watchlist may reach Telegram.
+
+    Calculation-only candidates remain visible in the site and immutable journal,
+    but missing calibration/validation/context must never be bypassed by a fallback.
+    """
     if not experimental_enabled():
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
-    robust = experimental_cards(result)
-    covered = {
-        (str(card.get('event')), (card.get('signal') or {}).get('target'),
-         (card.get('signal') or {}).get('period'))
-        for card in robust
-    }
-    fallback = [
-        card for card in result.get('calculationCandidates', [])
-        if notification_policy_allows(card) and
-        (str(card.get('event')), (card.get('signal') or {}).get('target'),
-         (card.get('signal') or {}).get('period')) not in covered
-    ]
-    selected = robust + [{**card, 'experimental': True, 'calculation_only': True}
-                         for card in fallback]
+    selected = experimental_cards(result)
     STATUS['selection_diagnostics'] = {
-        'mode': ('experimental_watchlist_plus_calculation_fallback' if robust and fallback else
-                 'experimental_watchlist' if robust else
-                 'calculation_fallback' if fallback else 'no_eligible_signal'),
+        'mode': 'experimental_watchlist' if selected else 'no_eligible_signal',
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
-        'robust_selected': len(robust), 'calculation_fallback_selected': len(fallback),
-        'selected': len(selected), 'market_readiness_required': not bool(fallback),
-        'robust_watchlist_empty': not bool(robust),
+        'robust_selected': len(selected), 'calculation_fallback_selected': 0,
+        'selected': len(selected), 'market_readiness_required': True,
+        'robust_watchlist_empty': not bool(selected),
+        'calculation_only_blocked': len(result.get('calculationCandidates', [])),
+        'policy': 'no_fallback_without_independent_calibration_and_validation',
     }
     return selected
-
 
 def message_for(card):
     if not card.get('experimental'):
