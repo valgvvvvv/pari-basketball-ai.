@@ -285,6 +285,29 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                 headers={'X-Signal-Timestamp': ts, 'X-Signal-Signature': sig})
             self.assertEqual(response.status_code, 403)
 
+    async def test_checkpoint_sync_does_not_wait_for_result_edit_lock(self):
+        state = life.export_state()
+        body = gzip.compress(json.dumps({'owner':'123','state':state},
+            ensure_ascii=False, allow_nan=False).encode())
+        timestamp = str(int(time.time()))
+        signature = hmac.new(b'test-key', timestamp.encode()+b'.'+body,
+                             hashlib.sha256).hexdigest()
+        headers = {'Content-Type':'application/json','Content-Encoding':'gzip',
+                   'X-Signal-Timestamp':timestamp,'X-Signal-Signature':signature}
+        await signals.RESULT_LOCK.acquire()
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=server.app),
+                base_url='http://test') as client:
+                response = await asyncio.wait_for(
+                    client.post('/internal/signals/lifecycle', content=body, headers=headers),
+                    timeout=2)
+        finally:
+            signals.RESULT_LOCK.release()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(signals.STATUS['checkpoint_ready'])
+        self.assertEqual(response.json().get('schema'), 1)
+
     async def test_signed_checkpoint_recovers_state_without_publishing_or_sending_report_early(self):
         self.save(); state = life.export_state()
         body = gzip.compress(json.dumps({'owner': '123', 'state': state}).encode()); ts = str(time.time())
