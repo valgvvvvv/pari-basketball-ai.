@@ -48,13 +48,26 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 await task
 
-    async def test_replaced_card_is_not_sent_after_waiting_for_receipts(self):
+    async def test_same_key_refresh_during_receipt_read_sends_latest_card(self):
         signals.PENDING[signals.key_for(self.card)]=self.card
         original=asyncio.to_thread
         async def read(func,*args,**kwargs):
             result=await original(func,*args,**kwargs)
             if func is signals.lifecycle.rows:
                 signals.PENDING[signals.key_for(self.card)]={**self.card,'forecast_id':'newer'}
+            return result
+        with patch.object(signals,'message_for',side_effect=lambda card:card['forecast_id']), patch.object(signals.asyncio,'to_thread',side_effect=read):
+            await signals.deliver([self.card],current_only=True)
+        signals.say.assert_awaited_once_with('newer')
+        self.assertEqual(signals.STATUS['delivery_decisions'][0]['state'],'sent')
+
+    async def test_removed_card_is_not_sent_after_waiting_for_receipts(self):
+        signals.PENDING[signals.key_for(self.card)]=self.card
+        original=asyncio.to_thread
+        async def read(func,*args,**kwargs):
+            result=await original(func,*args,**kwargs)
+            if func is signals.lifecycle.rows:
+                signals.PENDING.pop(signals.key_for(self.card),None)
             return result
         with patch.object(signals.asyncio,'to_thread',side_effect=read):
             await signals.deliver([self.card],current_only=True)
