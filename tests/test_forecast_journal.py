@@ -105,6 +105,18 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(journal.status()['confirmed_games'], 1)
         self.assertEqual(evaluate(load_database(self.dbpath))['partitions']['development']['match']['regulation_mae'], 2)
 
+    def test_verified_probability_metrics_include_brier_logloss_and_calibration(self):
+        identity = self.save()
+        journal.confirm(identity, self.final)
+        report = journal.metrics()
+        self.assertEqual(report['scored_forecasts'], 1)
+        self.assertAlmostEqual(report['brier_score_multiclass'], 0.18)
+        self.assertAlmostEqual(report['log_loss_multiclass'], -__import__('math').log(0.7))
+        populated = [b for b in report['calibration']['bins'] if b['count']]
+        self.assertEqual(len(populated), 1)
+        self.assertAlmostEqual(populated[0]['mean_predicted'], 0.7)
+        self.assertAlmostEqual(populated[0]['observed_frequency'], 1.0)
+
     def test_model_versions_are_not_pooled(self):
         self.save()
         journal.record([self.row], 'other-version')
