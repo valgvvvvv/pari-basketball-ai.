@@ -51,6 +51,10 @@ async def request_with_fallback(client, route, params, attempts=None):
                              'api_error_code': str(response_body.get('errorCode') or '')[:80] if isinstance(response_body, dict) else '',
                              'api_error_text': str(response_body.get('errorText') or '')[:120] if isinstance(response_body, dict) else '',
                              'api_error_value': str(response_body.get('errorValue') or '')[:120] if isinstance(response_body, dict) else ''})
+            if (isinstance(response_body, dict) and
+                    str(response_body.get('errorCode') or '') == '1' and
+                    str(response_body.get('errorText') or '').casefold() == 'objectnotfound'):
+                raise RuntimeError('PARI_SSIS_OBJECT_NOT_FOUND')
             last_error = RuntimeError('PARI_SSIS_' + state.upper())
         except httpx.HTTPError as exc:
             attempts.append({'host': host, 'route': route, 'state': 'http_error', 'error': type(exc).__name__})
@@ -277,10 +281,15 @@ async def enrich(events):
                 result['request_attempts'] = attempts
                 event['pari_ssis_diagnostics'] = result
                 matched.append(event['id'])
-            except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
-                event['pari_ssis_diagnostics'] = {'state':'source_unavailable','error':type(exc).__name__,
-                    'request_attempts': attempts}
-                errors.append(type(exc).__name__)
+            except (httpx.HTTPError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                not_found = str(exc) == 'PARI_SSIS_OBJECT_NOT_FOUND'
+                event['pari_ssis_diagnostics'] = {
+                    'state': 'not_found' if not_found else 'source_unavailable',
+                    'error': None if not_found else type(exc).__name__,
+                    'request_attempts': attempts,
+                }
+                if not not_found:
+                    errors.append(type(exc).__name__)
         await asyncio.gather(*(one(e) for e in selected))
     for key in list(_REVIEWS):
         if _REVIEWS[key][0] <= time.time():
