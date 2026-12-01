@@ -2692,13 +2692,15 @@ _PARI_PERIOD_FORMAT_OBSERVATIONS = {}
 
 def _pari_normalize_match_timer_against_period(timer_seconds, period_number,
                                               period_length_seconds, period_count,
-                                              timer_paused=False):
+                                              timer_paused=False, verified_direction=None,
+                                              snapshot_count=1):
     """
-    Normalize PARI's cumulative match timer when its direction is uniquely
-    consistent with the current period from PARI's quarter-score timeline.
-    At an exact quarter boundary, count-up and count-down produce the same
-    elapsed value, so the clock remains usable without guessing direction.
+    Cross-check PARI's cumulative match timer after sequential snapshots
+    have independently verified its direction and the competition format.
+    A single timer value plus period metadata is not enough to verify direction.
     """
+    if verified_direction not in ("up", "down"):
+        return None
     try:
         raw = float(timer_seconds)
         period = int(period_number)
@@ -2712,7 +2714,7 @@ def _pari_normalize_match_timer_against_period(timer_seconds, period_number,
     if raw < 0:
         return None
     if count == 4 and raw > total:
-        if period < count:
+        if period < count or verified_direction != "up":
             return None
         # PARI match timer has passed regulation. Basketball overtime periods
         # are 5 minutes; keep regulation length separate from active OT length.
@@ -2732,8 +2734,8 @@ def _pari_normalize_match_timer_against_period(timer_seconds, period_number,
             "overtime_length_seconds": 300,
             "timer_state": "stoppage" if timer_paused else "running",
             "timer_block_reason": None,
-            "timer_snapshot_count": 1,
-            "timer_source": "PARI cumulative match timer beyond regulation",
+            "timer_snapshot_count": max(2, int(snapshot_count)),
+            "timer_source": "PARI cumulative match timer cross-checked after sequential snapshots",
         }
     if not (1 <= period <= count) or raw > total:
         return None
@@ -2750,9 +2752,13 @@ def _pari_normalize_match_timer_against_period(timer_seconds, period_number,
     if len(candidates) == 2:
         if abs(candidates[0][1] - candidates[1][1]) > 1:
             return None
-        direction, elapsed = "boundary", candidates[0][1]
+        elapsed = elapsed_up if verified_direction == "up" else elapsed_down
     else:
-        direction, elapsed = candidates[0]
+        candidate_direction, candidate_elapsed = candidates[0]
+        if candidate_direction != verified_direction:
+            return None
+        elapsed = candidate_elapsed
+    direction = verified_direction
     period_elapsed = int(round(elapsed - (period - 1) * length))
     if period_elapsed < 0 or period_elapsed > length:
         return None
@@ -2761,15 +2767,15 @@ def _pari_normalize_match_timer_against_period(timer_seconds, period_number,
         "timer_semantics_verified": True,
         "timer_interpretation_status": "verified_match_timer_" + direction,
         "timer_observed_direction": direction,
-        "timer_direction_semantics_verified": direction != "boundary",
+        "timer_direction_semantics_verified": True,
         "timer_scope": "match",
         "match_elapsed_seconds": int(round(elapsed)),
         "period_elapsed_seconds": period_elapsed,
         "period_remaining_seconds": remaining,
         "timer_state": "stoppage" if timer_paused else "running",
         "timer_block_reason": None,
-        "timer_snapshot_count": 1,
-        "timer_source": "PARI cumulative match timer checked against quarter-score timeline",
+        "timer_snapshot_count": max(2, int(snapshot_count)),
+        "timer_source": "PARI cumulative match timer cross-checked after sequential snapshots",
     }
 
 
@@ -4487,15 +4493,23 @@ async def _fetch_pari_live_events(catalog_only: bool = False):
                     # Its field semantics (clock/countdown/periodClock/timeRemaining)
                     # are already specific to the active period; generic timerSeconds
                     # is a cumulative match clock and must not override the period clock.
-                    normalized_timer = _pari_normalize_match_timer_against_period(
-                        timer_seconds, explicit_period, period_length_seconds,
-                        period_count, timer_paused
+                    normalized_timer = _pari_normalize_timer(
+                        event.get("id"), timer_seconds, timer_direction, explicit_period,
+                        period_length_seconds, period_count, timer_paused, overtime_detected
                     )
-                    if normalized_timer is None:
-                        normalized_timer = _pari_normalize_timer(
-                            event.get("id"), timer_seconds, timer_direction, explicit_period,
-                            period_length_seconds, period_count, timer_paused, overtime_detected
+                    timer_state = _PARI_TIMER_OBSERVATIONS.get(str(event.get("id") or ""), {})
+                    verified_direction = timer_state.get("direction")
+                    timer_history_count = len(timer_state.get("history") or [])
+                    if (verified_direction in ("up", "down") and timer_history_count >= 2
+                            and int(timer_state.get("contradiction_count") or 0) == 0
+                            and timer_state.get("format") == (int(period_length_seconds or 0), int(period_count or 0))):
+                        cross_checked_timer = _pari_normalize_match_timer_against_period(
+                            timer_seconds, explicit_period, period_length_seconds,
+                            period_count, timer_paused, verified_direction=verified_direction,
+                            snapshot_count=timer_history_count
                         )
+                        if cross_checked_timer is not None:
+                            normalized_timer = cross_checked_timer
                     if normalized_timer.get("timer_scope") == "overtime":
                         overtime_detected = True
                         explicit_period = period_count + int(normalized_timer.get("overtime_period_index") or 1)
