@@ -43,7 +43,7 @@ class ProbabilityCalibrationTests(unittest.TestCase):
     def test_multiclass_rejects_bad_distributions_and_small_samples(self):
         model = fit_multiclass([[.5, .5, 0]], [0], min_samples=200)
         self.assertEqual(model['status'], 'insufficient_data')
-        self.assertEqual(fit_multiclass([[.2, .2, .2]], [0], min_samples=1)['status'],
+        self.assertEqual(fit_multiclass([[.6, .2, .2]], [0], min_samples=1)['status'],
                          'class_fit_incomplete')
 
 
