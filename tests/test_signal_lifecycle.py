@@ -182,6 +182,16 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(send.await_args.kwargs['chat_id'], 123)
         self.assertIn('✅', send.await_args.kwargs['text'])
 
+    async def test_message_not_modified_is_successful_and_hash_is_saved(self):
+        self.save(); life.observe([event()])
+        send = AsyncMock(side_effect=RuntimeError('Bad Request: message is not modified'))
+        with patch('signal_results.check_finals', AsyncMock()), patch.object(signals, 'telegram', send):
+            await signals.results_once()
+            self.assertIsNotNone(life.rows()[0]['edited_hash'])
+            self.assertNotIn('result_edit_error', signals.STATUS)
+            await signals.results_once()
+        self.assertEqual(send.await_count, 1)
+
     async def test_pending_result_is_never_edited_as_a_loss(self):
         self.save()
         with patch('signal_results.check_finals', AsyncMock()), patch.object(signals, 'telegram', AsyncMock()) as send:
