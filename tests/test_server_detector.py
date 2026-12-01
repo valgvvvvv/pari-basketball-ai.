@@ -160,6 +160,21 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         await server_signals.deliver([stale])
         self.assertEqual(self.say.await_count, 2)
 
+    async def test_process_exposes_event_coverage_in_public_status(self):
+        from datetime import datetime, timezone
+        import server_detector
+        import forecast_journal
+        coverage = {'eventsReceived': 4, 'eventsProcessed': 4, 'eventsWithPeriodForecast': 3}
+        result = {'cards': [], 'researchCandidates': [], 'evaluations': [],
+                  'model_source_sha256': 'test-source', 'errors': [],
+                  'diagnostics': {}, 'coverage': coverage}
+        data = {'events': [], 'checked_at_utc': datetime.now(timezone.utc).isoformat()}
+        with patch.object(server_detector, 'calculate', return_value=result), \
+             patch.object(forecast_journal, 'record', return_value=[]), \
+             patch.object(server_signals.lifecycle, 'observe'):
+            await server_signals.process(data, {})
+        self.assertEqual(server_signals.public_status()['coverage'], coverage)
+
     async def test_other_chat_cannot_pause(self):
         update = {'update_id': 4, 'message': {'chat': {'id': 999}, 'text': '/pause'}}
         with patch.object(server_signals, 'telegram', new=AsyncMock(return_value=[update])):
