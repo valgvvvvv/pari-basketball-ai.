@@ -84,6 +84,20 @@ class HalfCalculationTests(unittest.TestCase):
         self.assertEqual(server._pari_period_score_records(row),[])
         self.assertEqual(server._pari_period_score_records(row,2)[0]['period'],2)
 
+    def test_pari_child_kind_100302_maps_second_half_market_without_label(self):
+        event = half_event(2, 489)
+        event.pop('verified_total_markets', None)
+        event['related_factor_groups'] = [{
+            'kind': '100302', 'event_id': 'child-half-2',
+            'factors': [{'f': '930', 'pt': '76.5', 'v': '1.9'},
+                        {'f': '931', 'pt': '76.5', 'v': '1.9'}],
+        }]
+        result = self.calculate(event)
+        coverage = result['coverage']
+        self.assertEqual(coverage['eventsWithPeriodMarkets'], 1)
+        self.assertEqual(coverage['eventsWithPeriodProbabilityLines'], 1)
+        self.assertGreater(coverage['periodMarketLines'], 0)
+
     def test_half_notification_identity_does_not_merge_first_and_second(self):
         first={'event':'g','signal':{'target':'half','period':1,'line':76.5,'direction':'ТБ'}}
         second=copy.deepcopy(first);second['signal']['period']=2

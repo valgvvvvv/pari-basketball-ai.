@@ -114,6 +114,35 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(row["api_error_text"] == "no review" for row in attempts))
         self.assertTrue(all(row["api_error_value"] == "event_missing" for row in attempts))
 
+    async def test_ssis_object_not_found_does_not_retry_other_hosts(self):
+        class MissingResponse:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {"result": "ERROR", "response": {
+                    "errorCode": "1", "errorText": "ObjectNotFound",
+                    "errorValue": "Object not found."}}
+        class MissingClient:
+            async def get(self, *args, **kwargs):
+                return MissingResponse()
+        attempts = []
+        with self.assertRaisesRegex(RuntimeError, "PARI_SSIS_OBJECT_NOT_FOUND"):
+            await pari_ssis.request_with_fallback(MissingClient(), "eventReview",
+                                                  {"eventId": "missing"}, attempts)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(attempts[0]["state"], "api_error")
+        self.assertEqual(attempts[0]["api_error_text"], "ObjectNotFound")
+
+    async def test_enrich_classifies_object_not_found_without_failing_batch(self):
+        event = {"id": "object-not-found-test", "start_time": "2026-12-01T00:00:00Z",
+                 "team1": "A", "team2": "B", "raw": {"team1Id": "1", "team2Id": "2"}}
+        with patch.object(pari_ssis, "request_with_fallback",
+                          new=AsyncMock(side_effect=RuntimeError("PARI_SSIS_OBJECT_NOT_FOUND"))):
+            result = await pari_ssis.enrich([event])
+        self.assertEqual(event["pari_ssis_diagnostics"]["state"], "not_found")
+        self.assertEqual(result["states"]["not_found"], 1)
+        self.assertEqual(result["errors"], [])
+
     async def test_match_centre_is_loaded_even_when_market_card_fails(self):
         d = json.loads(Path(__file__).with_name('pari_women_matchcentre_fixture.json').read_text(encoding='utf8'))
         payload = {'events':[d['event']], 'liveEventInfos':[d['live']]}
