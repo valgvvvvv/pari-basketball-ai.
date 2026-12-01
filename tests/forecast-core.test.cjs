@@ -208,7 +208,7 @@ assert.ok(!appSource.includes('add("Динамика четверти"'), "a dup
 assert.ok(!appSource.includes("Единый прогноз · повтор основного расчёта"), "duplicate primary forecast cards must stay removed");
 assert.ok(appSource.includes("Модель без ОТ; тотал матча PARI с ОТ (правило 8.1)"), "list forecast must not imply overtime is included");
 // Missing clocks must not produce a model forecast that could enter the archive as a prediction.
-const autoStart = appSource.indexOf("function automaticForecast(ev)");
+const autoStart = appSource.indexOf("function automaticForecast(ev");
 const autoEnd = appSource.indexOf("function quarterHighlightInfo(ev)", autoStart);
 const noClockSandbox = {
   findLiveScore: () => [51, 57], findLivePeriod: () => 3,
