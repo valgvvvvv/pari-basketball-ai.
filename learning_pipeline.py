@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import gzip
 import json
+import math
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -171,18 +172,33 @@ def prospective_report(labels):
             if not all(model.number(v) and v > 1 for v in (over, under)):
                 continue
             truth = [int(r['actual'] > line), int(r['actual'] < line), int(r['actual'] == line)]
+            if not all(model.number(probs.get(k)) and 0 <= probs[k] <= 1 for k in ('pOver', 'pUnder', 'pPush')) or abs(sum(probs[k] for k in ('pOver', 'pUnder', 'pPush'))-1) > 0.02:
+                continue
             brier = sum((probs[k]-y)**2 for k, y in zip(('pOver', 'pUnder', 'pPush'), truth))
+            truth_index = truth.index(1)
+            log_loss = -math.log(max(1e-15, probs[('pOver', 'pUnder', 'pPush')[truth_index]]))
             margin = 1/over+1/under
             market_brier = sum((p-y)**2 for p, y in zip((1/over/margin, 1/under/margin, 0), truth)) if line % 1 != 0 else None
             side = 'over' if probs['pOver'] > probs['pUnder'] else 'under' if probs['pUnder'] > probs['pOver'] else None
             pnl = 0 if truth[2] or side is None else (over-1 if side == 'over' else under-1) if (truth[0] and side == 'over') or (truth[1] and side == 'under') else -1
-            market_games[r['game_id']].append((brier, market_brier, pnl))
-        # ROI uses one frozen entry per game/target, not repeated minute snapshots.
+            directional_mass = probs['pOver']+probs['pUnder']
+            confidence = max(probs['pOver'], probs['pUnder'])/directional_mass if directional_mass > 0 and not truth[2] else None
+            correct = float((probs['pOver'] >= probs['pUnder']) == bool(truth[0])) if not truth[2] else None
+            market_games[r['game_id']].append((brier, market_brier, pnl, log_loss, confidence, correct))
+        # One frozen entry per game/target prevents repeated snapshots dominating metrics.
         trades = [v[0] for _, v in sorted(market_games.items())]
         report.append(dict(version=version, cohort=cohort, target=target, games=len(games), mae=sum(game_errors)/len(game_errors), incumbent_mae=sum(base)/len(base) if base else None,
-                           comparable_incumbent_games=len(base), calibrated=False, probability_and_market_metrics='unavailable until frozen compatible prices/probabilities are collected'))
+                           comparable_incumbent_games=len(base), calibrated=False, probability_and_market_metrics='scored only where independently verified finals and compatible frozen market probabilities exist'))
+        calibration_bins = []
+        for i in range(10):
+            selected = [v for v in trades if v[4] is not None and min(9, int(v[4]*10)) == i]
+            calibration_bins.append(dict(lower=i/10, upper=(i+1)/10, count=len(selected),
+                mean_predicted=sum(v[4] for v in selected)/len(selected) if selected else None,
+                observed_frequency=sum(v[5] for v in selected)/len(selected) if selected else None))
         report[-1]['market'] = dict(games=len(trades), brier=sum(v[0] for v in trades)/len(trades) if trades else None,
             market_brier=sum(v[1] for v in trades if v[1] is not None)/sum(v[1] is not None for v in trades) if any(v[1] is not None for v in trades) else None,
+            log_loss=sum(v[3] for v in trades)/len(trades) if trades else None,
+            calibration={'basis':'selected-side probability conditional on no push','bins':calibration_bins},
             virtual_one_entry_roi=sum(v[2] for v in trades)/len(trades) if trades else None,
             uncertainty='Not an accuracy or profitability claim; low sample sizes remain experimental')
         report[-1]['comparable_challenger_mae'] = sum(paired)/len(paired) if paired else None
