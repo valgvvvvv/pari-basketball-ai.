@@ -239,8 +239,8 @@ JSON финала использует контракт `result_validation.py`: 
 - The free Render filesystem and GitHub cache/scheduler cannot guarantee exact 23:00 execution or lossless exactly-once delivery: a reset between a Telegram acknowledgement and the next checkpoint can cause a gap or repeat. Missed due reports are caught up after restoration. No paid resource is created.
 # Telegram message grouping
 
-New forecasts and line changes for an already notified event edit its original
-Telegram message. Each observed line retains an immutable receipt and its own
+A new event/target/period sends a new Telegram notification. Line changes within
+the same event/target/period edit its original Telegram message. Each observed line retains an immutable receipt and its own
 result in the 24-hour report; the report distinguishes forecasts from Telegram
 messages. A failed edit is retried without creating a replacement notification.
 Long message histories are condensed below Telegram's text limit while the full
