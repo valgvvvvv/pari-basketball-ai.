@@ -7,6 +7,7 @@ const input={eventId:'a',nowMs:now,ageSeconds:10,timerVerified:true,scoreValid:t
   periodLengthSeconds:600,remainingSeconds:240,currentMatch:100,currentPeriod:20,markets:[market()],estimates:[estimate()]};
 const rank=patch=>core.rankLiveMatch({...input,...patch});
 assert.equal(rank({}).tier,0);assert.equal(rank({}).probability,.75);assert.equal(rank({}).priority,false);
+assert.match(rank({}).label,/вероятность не проверена/);assert.doesNotMatch(rank({}).label,/75(?:\.0)?%|оценка/);
 assert.equal(rank({paused:true}).tier,2);assert.equal(rank({remainingSeconds:60}).tier,2);
 assert.equal(rank({remainingSeconds:600}).tier,2);assert.equal(rank({ageSeconds:91}).tier,2);
 assert.equal(rank({timerVerified:false}).tier,2);assert.equal(rank({scoreValid:false}).tier,2);
