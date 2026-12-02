@@ -440,7 +440,9 @@ async def deliver(cards, current_only=False):
                     if PENDING.get(key) is card:
                         PENDING.pop(key, None)
                     continue
-                previous = [r for r in records if r['payload']['event'] == str(card['event'])]
+                # A new quarter/target needs a new Telegram push. Only quote updates
+                # within the same exposure edit their existing message.
+                previous = [r for r in records if exposure_key(r['payload']) == exposure_key(card)]
                 root = min(previous, key=lambda r: r['sent_at']) if previous else None
                 card = {**card, 'update': bool(previous) or get(db, 'exposure:' + exposure_key(card)) == '1'}
                 sent_at = time.time()
