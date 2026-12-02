@@ -105,6 +105,22 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(delay,11)
         self.assertLessEqual(delay,12)
 
+    async def test_new_quarter_sends_new_push_but_same_quarter_quote_edits(self):
+        signals.say.side_effect=[{'message_id':42},{'message_id':43}]
+        with patch.object(signals,'telegram',AsyncMock()) as edit:
+            await signals.deliver([self.card])
+            quote={**self.card,'forecast_id':'quote','signal':{**self.card['signal'],'line':41.5}}
+            await signals.deliver([quote])
+            next_quarter={**self.card,'forecast_id':'next-quarter','signal':{**self.card['signal'],'period':3}}
+            await signals.deliver([next_quarter])
+        self.assertEqual(signals.say.await_count,2)
+        edit.assert_awaited_once()
+        receipts=signals.lifecycle.rows()
+        self.assertEqual({r['message_id'] for r in receipts},{42,43})
+        self.assertFalse(next(r for r in receipts if r['id']=='next-quarter')['payload']['update'])
+        await signals.deliver([next_quarter])
+        self.assertEqual(signals.say.await_count,2)
+
     async def test_receipt_keeps_entry_snapshot_and_review(self):
         self.card['entry_state']={'score':[40,39],'clock':'05:00','learning':{'model_version':'frozen-v1'}}
         self.card['delivery_review']={'available':True,'allow':True,'policy':'test-only'}

@@ -191,7 +191,7 @@ historySandbox.saveAnalysisHistory({...historyEvent,feed_checked_at_utc:'2026-12
 assert.equal(JSON.parse(historyStore.get('pari-analysis-history-v1')).length,2,'a new source observation remains append-only even with the same score');
 assert.ok(appSource.includes('forecastStatus:estimate||quarter?.ready?"calculated":"not_available"'), "history must distinguish snapshot from forecast availability");
 assert.ok(htmlSource.includes("20261202-complete-integration-v24"), "readiness fix must bump frontend cache");
-assert.ok(htmlSource.includes("confirmedIndependentMatches") && htmlSource.includes("Финалы ещё не сверяются автоматически"), "quality panel must show zero confirmed independent finals and not claim accuracy without settlement");
+assert.ok(htmlSource.includes("confirmedIndependentMatches") && htmlSource.includes("Учтены только независимо подтверждённые исходы"), "quality panel must distinguish independently confirmed outcomes from unvalidated model accuracy");
 assert.ok(archivePublisherSource.startsWith("import hashlib"), "permanent archive publisher must import hashlib before calculating checksums");
 assert.ok(archiveCollectorSource.includes("contract.snapshot_id = row.snapshot_id") && archiveCollectorSource.includes("contract.contract_id = crypto.createHash"), "all prediction blocks from one source update must share snapshot_id; target identity uses contract_id");
 assert.ok(archiveCollectorSource.includes('registryText.includes("Недоступны / отключены:")'), "browser acceptance must verify disabled tools remain accessible in the shared registry");
