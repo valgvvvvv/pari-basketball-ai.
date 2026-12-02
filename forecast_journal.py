@@ -185,6 +185,11 @@ def confirm(forecast_id, final):
         db.close()
 
 
+def reconcile_lifecycle(records, limit=200):
+    from research_reconciliation import reconcile
+    return reconcile(records, limit=limit)
+
+
 def metrics():
     """Proper scoring rules from independently labeled forecasts; pushes are not directional wins."""
     db = connect()
@@ -253,7 +258,7 @@ def status():
                     'independent_results': 'missing' if counts['confirmed_games'] == 0 else 'collected_not_yet_validated',
                     'calibrator': 'not_trained', 'independent_edge_test': 'not_completed',
                     'match_overtime_model': 'not_implemented',
-                    'automatic_final_verification': 'Telegram lifecycle and shadow-learning reconciliation exist; full research-journal auto-labeling is not yet connected',
+                    'automatic_final_verification': 'Exact two-source lifecycle finals are reconciled to matching frozen research decisions; other games remain unresolved',
                     'sample_size_alone_enables_signals': False,
                     'next_step': 'Collect independently verified finals, train/calibrate on earlier games, and evaluate on untouched later games. Regulation and overtime targets must stay separate.'},
                 'reason': 'No independently validated calibrator/edge artifact for the current model'}

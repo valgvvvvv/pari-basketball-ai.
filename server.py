@@ -232,6 +232,13 @@ def health():
         "message": "Проверяйте фактическое соединение и число матчей через /api/pari/live."
     }
 
+@app.get('/api/version')
+def build_version():
+    commit=os.environ.get('RENDER_GIT_COMMIT','')
+    return {'version':app.version, 'release':'20261202-complete-integration-v24',
+            'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
+            'delivery_version':server_signals.STATUS['delivery_version']}
+
 @app.post("/api/analyze")
 def api_analyze(req: AnalyzeRequest):
     return analyze(req)
@@ -5250,11 +5257,13 @@ async def _refresh_live_snapshot():
             try:
                 ids = ','.join(str(e.get('id')) for e in data.get('events', []))
                 history = await asyncio.to_thread(archive_recent, 10, ids)
-                await server_signals.process(data, history['events'])
+                detector_result = await server_signals.process(data, history['events'], publish=False)
                 await asyncio.to_thread(learning_service.attach, data, history['events'])
+                server_signals.queue_notifications(data, detector_result)
                 data['recent_snapshots_by_event'] = history['events']
             except Exception as exc:
                 server_signals.STATUS['error'] = type(exc).__name__
+                server_signals.clear_notification_queue(type(exc).__name__)
                 emit_diagnostic('SIGNAL_DETECTOR_ERROR', {'error': type(exc).__name__}, level='error')
             finished = asyncio.get_running_loop().time()
             timing = {'source_seconds': round(fetched-started, 3),
@@ -5509,6 +5518,11 @@ async def _archive_collector_loop():
 @app.get('/api/signals/status')
 def signal_status():
     return server_signals.public_status()
+
+@app.get('/api/signals/quality')
+def signals_quality():
+    import signal_review
+    return signal_review.summarize(server_signals.lifecycle.rows())
 
 
 @app.post('/internal/signals/lifecycle')

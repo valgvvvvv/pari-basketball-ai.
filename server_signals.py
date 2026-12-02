@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-11-27-fast-delivery-v4',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-02-reviewed-delivery-v6',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -310,7 +310,7 @@ def audit_delivery(card, state, message_id=None):
     import forecast_journal
     forecast_journal.record_notification(card['forecast_id'], state, message_id,
         notification_text=message_for(card) if state == 'sent' else None,
-        notification_card={k: card.get(k) for k in ('event', 'teams', 'signal', 'origin', 'update')} if state == 'sent' else None)
+        notification_card={k: card.get(k) for k in ('event', 'teams', 'signal', 'origin', 'update', 'entry_state', 'delivery_review')} if state == 'sent' else None)
 
 
 async def telegram(method, **payload):
@@ -502,7 +502,7 @@ async def deliver(cards, current_only=False):
             db.close()
 
 
-async def process(data, history):
+async def process(data, history, publish=True):
     import server_detector
     from copy import deepcopy
     snapshot = deepcopy(data)
@@ -550,11 +550,52 @@ async def process(data, history):
                   research_candidates=result.get('researchCandidates', []),
                   diagnostics=result.get('diagnostics', {}),
                   coverage=result.get('coverage', {}))
-    notifications = cards + [card for card in notification_cards(result)
-                                 if key_for(card) not in {key_for(x) for x in cards}]
+    if publish:
+        queue_notifications(data, result)
+    return result
+
+
+def clear_notification_queue(reason):
+    PENDING.clear()
+    RETRY_AT.clear()
+    STATUS['notification_candidates']=0
+    STATUS['queue_error']=reason
+    WAKE.set()
+
+
+def queue_notifications(data, result=None):
+    """Keep the strict admission policy; review the same snapshot after learning."""
+    import signal_review
+    from copy import deepcopy
+    cards = data.get('priority_signals') or []
+    result = result or {'researchCandidates':data.get('research_candidates') or [],
+                        'calculationCandidates':[], 'diagnostics':data.get('signal_diagnostics') or {}}
+    candidates = cards + [card for card in notification_cards(result)
+                            if key_for(card) not in {key_for(x) for x in cards}]
+    events = {str(event['id']):event for event in data.get('events') or []}
+    notifications, decisions = [], []
+    for card in candidates:
+        event = events.get(str(card['event']), {})
+        review = signal_review.review(card, event)
+        decisions.append({'event':str(card['event']), 'target':card['signal']['target'],
+                          'period':card['signal']['period'], 'line':card['signal']['line'], **review})
+        if card.get('experimental') and review['available'] and not review['allow']:
+            continue
+        prediction = (event.get('learning') or {}).get('match' if card['signal']['target']=='match' else 'period') or {}
+        entry = {k:deepcopy(event.get(k)) for k in ('score','clock','period','period_scores','period_count','period_length_seconds',
+                    'period_elapsed_seconds','period_remaining_seconds','match_elapsed_seconds','clock_source','score_source',
+                    'feed_checked_at_utc','statistics_quality','statistics_source','external_statistics','period_statistics',
+                    'timer_semantics_verified','timer_interpretation_status')}
+        entry['checked_at_utc'] = data.get('checked_at_utc')
+        entry['learning'] = {k:deepcopy(prediction.get(k)) for k in ('status','model_version','center','baseline_center','interval80','profile','cohort','state')}
+        notifications.append({**card, 'entry_state':entry, 'delivery_review':review})
+    STATUS['delivery_review_policy'] = signal_review.POLICY
+    STATUS.pop('queue_error',None)
+    STATUS['delivery_review_decisions'] = decisions
+    STATUS['challenger_disagreements'] = sum(r['available'] and not r['allow'] for r in decisions)
     STATUS['notification_candidates'] = len(notifications)
     emit_diagnostic("SIGNAL_BOT_QUEUE", {
-        "events": len(snapshot.get('events', [])), "priority_cards": len(cards),
+        "events": len(data.get('events', [])), "priority_cards": len(cards),
         "research_candidates": len(result.get('researchCandidates', [])),
         "selected": len(notifications), "queued": len(notifications),
         "selection": STATUS.get("selection_diagnostics", {}),
@@ -628,6 +669,11 @@ async def results_once():
     async with FINAL_CHECK_LOCK:
         await signal_results.check_finals()
     records = await asyncio.to_thread(lifecycle.rows)
+    try:
+        import forecast_journal
+        STATUS['research_reconciliation'] = await asyncio.to_thread(forecast_journal.reconcile_lifecycle, records)
+    except Exception as exc:
+        STATUS['research_reconciliation'] = {'error':type(exc).__name__}
     edit_failed = False
     for message_id in dict.fromkeys(row['message_id'] for row in records):
         async with RESULT_LOCK:
