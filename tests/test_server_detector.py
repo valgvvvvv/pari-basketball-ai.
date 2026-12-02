@@ -25,6 +25,16 @@ def fixture():
 
 
 class DetectorTests(unittest.TestCase):
+    def test_pure_calculation_does_not_require_icu_locale_formatting(self):
+        from py_mini_racer import mini_racer
+        data={'events':[fixture()],'checked_at_utc':datetime.now(timezone.utc).isoformat()}
+        with mini_racer() as engine:
+            engine.eval(server_detector.source_bundle())
+            engine.eval('Number.prototype.toLocaleString=function(){throw Error("ICU unavailable")};')
+            result=json.loads(engine.eval('JSON.stringify(serverPriorityCards('+json.dumps(data)+'))'))
+        self.assertEqual(result['errors'],[])
+        self.assertEqual(result['coverage']['eventsWithMatchForecast'],1)
+
     def test_embedded_v8_matches_node_for_identical_snapshot(self):
         import shutil
         import subprocess
