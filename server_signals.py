@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-02-reviewed-delivery-v6',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-02-experimental-fallback-v7',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -196,27 +196,43 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
-    """Only the fully gated research watchlist may reach Telegram.
+    """Mirror the opted-in experimental directions shown by the site.
 
-    Calculation-only candidates remain visible in the site and immutable journal,
-    but missing calibration/validation/context must never be bypassed by a fallback.
+    Fully gated research cards remain preferred.  When none covers the same
+    event/target/period, the site's calculation direction is forwarded with the
+    existing explicit preliminary label; it is never promoted to a validated
+    research signal.
     """
     if not experimental_enabled():
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
-    selected = experimental_cards(result)
+    robust = experimental_cards(result)
+    covered = {
+        (str(card.get('event')), (card.get('signal') or {}).get('target'),
+         (card.get('signal') or {}).get('period'))
+        for card in robust
+    }
+    fallback = [
+        card for card in result.get('calculationCandidates', [])
+        if notification_policy_allows(card) and
+        (str(card.get('event')), (card.get('signal') or {}).get('target'),
+         (card.get('signal') or {}).get('period')) not in covered
+    ]
+    selected = robust + [{**card, 'experimental': True, 'calculation_only': True}
+                         for card in fallback]
     STATUS['selection_diagnostics'] = {
-        'mode': 'experimental_watchlist' if selected else 'no_eligible_signal',
+        'mode': ('experimental_watchlist_plus_calculation_fallback' if robust and fallback else
+                 'experimental_watchlist' if robust else
+                 'calculation_fallback' if fallback else 'no_eligible_signal'),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
-        'robust_selected': len(selected), 'calculation_fallback_selected': 0,
-        'selected': len(selected), 'market_readiness_required': True,
-        'robust_watchlist_empty': not bool(selected),
-        'calculation_only_blocked': len(result.get('calculationCandidates', [])),
-        'policy': 'no_fallback_without_independent_calibration_and_validation',
+        'robust_selected': len(robust), 'calculation_fallback_selected': len(fallback),
+        'selected': len(selected), 'market_readiness_required': not bool(fallback),
+        'robust_watchlist_empty': not bool(robust),
+        'calculation_only_blocked': len(result.get('calculationCandidates', [])) - len(fallback),
+        'policy': 'explicit_experimental_fallback_with_preliminary_label',
     }
     return selected
-
 def message_for(card):
     if not card.get('experimental'):
         return lifecycle.clean_text('🔔 Сигнал\n' + card['teams'] + '\n' + card['label'] + '\n' + card['context'] +
