@@ -833,7 +833,7 @@ function applyPoissonModel(estimate,lines,seedText,ev=null,period=null,clock=nul
   if(tempoDynamics.applied)factors.push("Динамика темпа: "+(tempoDynamics.rawChange>=0?"ускорение ":"спад ")+Math.abs(tempoDynamics.rawChange).toFixed(1)+"% · диагностический индекс ×"+tempoFactor.toFixed(3)+" · импульс MC "+Number(mc.momentum||0).toFixed(1)+"% · источник "+(mc.momentum_source||"period_history_fallback")+" (влияние только на распределение)");
   else factors.push("Динамика темпа: коэффициент не применён — "+tempoDynamics.reason);
   const scenarioText=(mc?.scenarios||[]).map(x=>x.name+" "+x.probability+"%").join(" · ");
-  if(scenarioText)factors.push(Number(mc.simulations||100000).toLocaleString("ru-RU")+" динамических сценариев: "+scenarioText+" · импульс "+Number(mc.momentum||0).toFixed(1)+"%");
+  if(scenarioText)factors.push(String(Math.trunc(Number(mc.simulations||100000))).replace(/\B(?=(\d{3})+(?!\d))/g," ")+" динамических сценариев: "+scenarioText+" · импульс "+Number(mc.momentum||0).toFixed(1)+"%");
   if(possession.applied){
     factors.unshift("ведущая модель владений: "+possession.average+" владений на команду · "+possession.possPerMinute+" влад./мин · "+possession.pointsPerPossession+" очка/владение");
     factors.push("ожидаемые владения до конца: "+possession.expectedRemainingPossessions+" · очки до конца по модели владений: "+possession.expectedRemainingPoints);
@@ -929,8 +929,9 @@ function saveAnalysisHistory(ev,score,period,clock,estimate,quarter){
     outcomeStatus:"unresolved",savedAt:Date.now(),
     forecastStatus:estimate||quarter?.ready?"calculated":"not_available",
     toolStatus:{match:estimate?"calculated":"not_available",quarter:quarter?.ready?"calculated":"not_available"}};
-  item.snapshotId=String(ev?.snapshot_id||[item.eventId,item.savedAt,String(item.score||"").replace(/,/g,":"),item.clock||""].join("|"));
+  item.snapshotId=String(ev?.snapshot_id||[item.eventId,ev?.feed_checked_at_utc||item.savedAt,String(item.score||"").replace(/,/g,":"),item.clock||""].join("|"));
   const history=readAnalysisHistory();
+  if(history.some(row=>row.eventId===item.eventId&&row.snapshotId===item.snapshotId))return;
   // Append-only: a later refresh never overwrites an earlier forecast snapshot.
   history.push(item);
   try{localStorage.setItem(ANALYSIS_HISTORY_KEY,JSON.stringify(history.slice(-500)));}catch(_){}
@@ -2137,6 +2138,17 @@ async function refreshResearchMetrics(){
     if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики пока недоступны: '+error.message;
   }
 }
+async function refreshBuildVersion(){
+  const el=$("buildVersion");
+  if(!el)return;
+  try{
+    const response=await fetch('/api/version',{cache:'no-store'});
+    if(!response.ok)throw Error('version unavailable');
+    const data=await response.json();
+    el.textContent='Сборка '+String(data.release||'не определена')+(data.commit?' · '+data.commit.slice(0,7):'');
+  }catch(_){el.textContent='Сборка не определена';}
+}
+refreshBuildVersion();
 refreshResearchMetrics();
 setInterval(refreshResearchMetrics,60000);
 async function refreshServerArchiveStatus(){
