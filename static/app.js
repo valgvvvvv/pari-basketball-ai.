@@ -2031,8 +2031,8 @@ async function refreshLiveMatches() {
             const r=x.signal.robustness;
             return '<button type="button" class="priority-card research-card" data-event-id="'+escapeHtml(x.ev.id)+'"><b>'+x.teams+'</b><span>'+
               escapeHtml((x.signal.target==="match"?'Матч без ОТ':'Q'+x.signal.period)+' · '+x.signal.direction+' '+x.signal.line)+
-              '</span><small>Сценарные оценки '+(r.probabilityMin*100).toFixed(1)+'–'+(r.probabilityMax*100).toFixed(1)+
-              '%. Проверены серии попаданий и возврат к наблюдавшейся результативности. Это не вероятность выигрыша и не доверительный интервал.</small><small>'+
+              '</span><small>Направление сохранилось во всех '+Number(r.variantCount||0)+
+              ' сценариях темпа и реализации. Вероятность выигрыша не проверена.</small><small>'+
               escapeHtml(x.signal.marketReady?'Рынок совместим; преимущество не проверено.':x.signal.reasonCodes.includes('overtime')?'Цены получены. Рынок с ОТ; модель без ОТ — выгодность не рассчитана.':'Нет полного подтверждения рынка — выгодность не рассчитана.')+
               ' Открыть разбор →</small></button>';
           }).join("")+
@@ -2138,6 +2138,29 @@ async function refreshResearchMetrics(){
     if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики пока недоступны: '+error.message;
   }
 }
+async function refreshHistoricalSignalQuality(){
+  const el=$("historicalSignalQuality");
+  if(!el)return;
+  try{
+    const response=await fetch('/api/signals/quality',{cache:'no-store'});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    const data=await response.json(),first=data.first_opportunities||{},states=first.states||{};
+    const resolved=Number(first.resolved||0),won=Number(states.won||0),lost=Number(states.lost||0);
+    const observed=Number(first.win_rate),modeled=Number(first.mean_model_probability);
+    const targetRows=Object.entries(data.by_target||{}).map(([target,row])=>{
+      const label={match:'матч',quarter:'четверть',half:'тайм'}[target]||target;
+      return label+': '+Number(row.resolved||0)+' завершено, '+(Number.isFinite(Number(row.win_rate))?(Number(row.win_rate)*100).toFixed(1)+'%':'н/д')+' успешных';
+    }).join(' · ');
+    el.innerHTML='<b>Историческая проверка прежних ориентиров:</b> первые решения по '+resolved+' завершённым случаям — '+won+' успешных, '+lost+' неуспешных'+
+      (Number.isFinite(observed)?' ('+(observed*100).toFixed(1)+'%)':'')+'. Средняя показанная модельная оценка была '+
+      (Number.isFinite(modeled)?(modeled*100).toFixed(1)+'%':'не определена')+', поэтому эти проценты не считаются калиброванной вероятностью. '+
+      escapeHtml(targetRows)+'. Это описательный разбор старой выборки, не гарантия и не независимая оценка текущей модели.';
+  }catch(error){
+    el.textContent='Историческая проверка сигналов временно недоступна; проценты модели по-прежнему не считаются подтверждённой вероятностью.';
+  }
+}
+refreshHistoricalSignalQuality();
+setInterval(refreshHistoricalSignalQuality,60000);
 async function refreshBuildVersion(){
   const el=$("buildVersion");
   if(!el)return;

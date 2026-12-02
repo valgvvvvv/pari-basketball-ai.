@@ -378,7 +378,7 @@
     candidates.sort((a,b)=>b.probability-a.probability||(a.target<b.target?-1:a.target>b.target?1:0));
     if(!candidates.length)return {id,formatOrder,tier:1,probability:null,label:'Линия открыта · нет сопоставимой оценки',calibrated:false,priority:false};
     const best=candidates[0],target={match:'Матч',quarter:'Четверть',half:'Тайм'}[best.target];
-    return {id,formatOrder,tier:0,...best,label:target+' · '+best.direction+' '+best.line+' · оценка '+(best.probability*100).toFixed(1)+'%',calibrated:false,priority:false};
+    return {id,formatOrder,tier:0,...best,label:target+' · '+best.direction+' '+best.line+' · расчётный уклон, вероятность не проверена',calibrated:false,priority:false};
   }
   function compareLiveMatches(a,b){return (a.formatOrder??0)-(b.formatOrder??0)||a.tier-b.tier||((b.probability??-1)-(a.probability??-1))||(a.id<b.id?-1:a.id>b.id?1:0);}
   function stableLiveQueue(ranks,previous,nowMs){
