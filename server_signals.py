@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-02-experimental-fallback-v7',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-02-site-selection-only-v8',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -196,43 +196,24 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
-    """Mirror the opted-in experimental directions shown by the site.
-
-    Fully gated research cards remain preferred.  When none covers the same
-    event/target/period, the site's calculation direction is forwarded with the
-    existing explicit preliminary label; it is never promoted to a validated
-    research signal.
-    """
+    """Return only cards that passed the site's own priority selection."""
     if not experimental_enabled():
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
-    robust = experimental_cards(result)
-    covered = {
-        (str(card.get('event')), (card.get('signal') or {}).get('target'),
-         (card.get('signal') or {}).get('period'))
-        for card in robust
-    }
-    fallback = [
-        card for card in result.get('calculationCandidates', [])
-        if notification_policy_allows(card) and
-        (str(card.get('event')), (card.get('signal') or {}).get('target'),
-         (card.get('signal') or {}).get('period')) not in covered
-    ]
-    selected = robust + [{**card, 'experimental': True, 'calculation_only': True}
-                         for card in fallback]
+    site_cards = [{**card, 'experimental': True}
+                  for card in result.get('cards', [])
+                  if notification_policy_allows(card)]
     STATUS['selection_diagnostics'] = {
-        'mode': ('experimental_watchlist_plus_calculation_fallback' if robust and fallback else
-                 'experimental_watchlist' if robust else
-                 'calculation_fallback' if fallback else 'no_eligible_signal'),
+        'mode': 'site_priority_only' if site_cards else 'no_site_priority_signal',
+        'site_priority_seen': len(result.get('cards', [])),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
-        'robust_selected': len(robust), 'calculation_fallback_selected': len(fallback),
-        'selected': len(selected), 'market_readiness_required': not bool(fallback),
-        'robust_watchlist_empty': not bool(robust),
-        'calculation_only_blocked': len(result.get('calculationCandidates', [])) - len(fallback),
-        'policy': 'explicit_experimental_fallback_with_preliminary_label',
+        'selected': len(site_cards),
+        'calculation_fallback_selected': 0,
+        'calculation_only_blocked': len(result.get('calculationCandidates', [])),
+        'policy': 'site_priority_cards_only',
     }
-    return selected
+    return site_cards
 def message_for(card):
     if not card.get('experimental'):
         return lifecycle.clean_text('🔔 Сигнал\n' + card['teams'] + '\n' + card['label'] + '\n' + card['context'] +
@@ -582,14 +563,13 @@ def clear_notification_queue(reason):
 
 
 def queue_notifications(data, result=None):
-    """Keep the strict admission policy; review the same snapshot after learning."""
+    """Queue only the priority cards already selected and displayed by the site."""
     import signal_review
     from copy import deepcopy
     cards = data.get('priority_signals') or []
     result = result or {'researchCandidates':data.get('research_candidates') or [],
                         'calculationCandidates':[], 'diagnostics':data.get('signal_diagnostics') or {}}
-    candidates = cards + [card for card in notification_cards(result)
-                            if key_for(card) not in {key_for(x) for x in cards}]
+    candidates = notification_cards({**result, 'cards': cards})
     events = {str(event['id']):event for event in data.get('events') or []}
     notifications, decisions = [], []
     for card in candidates:
