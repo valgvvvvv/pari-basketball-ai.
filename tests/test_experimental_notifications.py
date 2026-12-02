@@ -232,10 +232,10 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
             next_period=deepcopy(row);next_period['signal']['period']=4
             next_period['forecast_id']='next-period'
             await signals.deliver([next_period])
-        self.assertEqual(send.await_count,1)
-        self.assertEqual(edit.await_count,2)
+        self.assertEqual(send.await_count,2)
+        self.assertEqual(edit.await_count,1)
         self.assertIn('40.5',edit.await_args.kwargs['text'])
-        self.assertIn('Четверть Q4',edit.await_args.kwargs['text'])
+        self.assertIn('Четверть Q4',send.await_args.args[0])
         self.assertNotIn('не новый вход',edit.await_args.kwargs['text'])
         self.assertEqual(self.audit_mock.call_args.args[1:],("sent",42))
 
