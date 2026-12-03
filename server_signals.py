@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-03-next-check-settlement-v9',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-03-all-site-signal-types-v10',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -196,24 +196,57 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
-    """Return only cards that passed the site's own priority selection."""
+    """Mirror every signal type that the site visibly presents to the user."""
     if not experimental_enabled():
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
-    site_cards = [{**card, 'experimental': True}
-                  for card in result.get('cards', [])
-                  if notification_policy_allows(card)]
+    selected, seen = [], set()
+    counts = {'priority': 0, 'research': 0, 'calculation': 0}
+
+    def add(card, kind):
+        signal = card.get('signal') or {}
+        identity = (str(card.get('event')), signal.get('target'), signal.get('period'),
+                    signal.get('line'), signal.get('direction'))
+        if identity in seen or not notification_policy_allows(card):
+            return
+        seen.add(identity)
+        selected.append({**card, 'experimental': True,
+                         'calculation_only': kind == 'calculation', 'site_signal_type': kind})
+        counts[kind] += 1
+
+    for card in result.get('cards', []):
+        add(card, 'priority')
+    # The upper site panel shows the first three distinct research matches.
+    research_events = set()
+    for card in result.get('researchCandidates', []):
+        event = str(card.get('event'))
+        if event in research_events or len(research_events) >= 3:
+            continue
+        research_events.add(event)
+        add(card, 'research')
+    # Each match card shows the first calculated direction returned by the
+    # frontend (quarter/half before match). Mirror one preview per event.
+    calculated_events = set()
+    target_order = {'quarter': 0, 'half': 1, 'match': 2}
+    calculations = sorted(result.get('calculationCandidates', []), key=lambda card: (
+        str(card.get('event')), target_order.get((card.get('signal') or {}).get('target'), 9)))
+    for card in calculations:
+        event = str(card.get('event'))
+        if event in calculated_events:
+            continue
+        calculated_events.add(event)
+        add(card, 'calculation')
     STATUS['selection_diagnostics'] = {
-        'mode': 'site_priority_only' if site_cards else 'no_site_priority_signal',
+        'mode': 'all_site_signal_types' if selected else 'no_visible_site_signal',
         'site_priority_seen': len(result.get('cards', [])),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
-        'selected': len(site_cards),
-        'calculation_fallback_selected': 0,
-        'calculation_only_blocked': len(result.get('calculationCandidates', [])),
-        'policy': 'site_priority_cards_only',
+        'priority_selected': counts['priority'], 'research_selected': counts['research'],
+        'calculation_selected': counts['calculation'], 'selected': len(selected),
+        'policy': 'mirror_all_visible_site_signal_types',
     }
-    return site_cards
+    return selected
+
 def message_for(card):
     if not card.get('experimental'):
         return lifecycle.clean_text('🔔 Сигнал\n' + card['teams'] + '\n' + card['label'] + '\n' + card['context'] +
@@ -572,7 +605,7 @@ def clear_notification_queue(reason):
 
 
 def queue_notifications(data, result=None):
-    """Queue only the priority cards already selected and displayed by the site."""
+    """Queue every visible site signal type without duplicate identities."""
     import signal_review
     from copy import deepcopy
     cards = data.get('priority_signals') or []
@@ -586,8 +619,6 @@ def queue_notifications(data, result=None):
         review = signal_review.review(card, event)
         decisions.append({'event':str(card['event']), 'target':card['signal']['target'],
                           'period':card['signal']['period'], 'line':card['signal']['line'], **review})
-        if card.get('experimental') and review['available'] and not review['allow']:
-            continue
         prediction = (event.get('learning') or {}).get('match' if card['signal']['target']=='match' else 'period') or {}
         entry = {k:deepcopy(event.get(k)) for k in ('score','clock','period','period_scores','period_count','period_length_seconds',
                     'period_elapsed_seconds','period_remaining_seconds','match_elapsed_seconds','clock_source','score_source',
