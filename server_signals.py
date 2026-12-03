@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-02-site-selection-only-v8',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-03-next-check-settlement-v9',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -508,6 +508,17 @@ async def process(data, history, publish=True):
     for event in snapshot.get('events', []):
         event['recent_snapshots'] = history.get(str(event.get('id')), [])
         event['feed_checked_at_utc'] = snapshot.get('checked_at_utc')
+    # Grade previously sent forecasts before calculating or queueing anything
+    # from this new snapshot. A coherent later period is enough; do not wait for
+    # an arbitrary wall-clock delay once PARI has already moved to the next period.
+    before = await asyncio.to_thread(lifecycle.rows)
+    await asyncio.to_thread(lifecycle.observe, snapshot.get('events', []))
+    after = await asyncio.to_thread(lifecycle.rows)
+    STATUS['previous_results_checked'] = sum(not row.get('result') for row in before)
+    STATUS['previous_results_settled'] = max(
+        0, sum(not row.get('result') for row in before) - sum(not row.get('result') for row in after))
+    STATUS['previous_results_checked_at_utc'] = datetime.now(timezone.utc).isoformat()
+    RESULT_WAKE.set()
     result = await asyncio.to_thread(server_detector.calculate, snapshot)
     import forecast_journal
     identities = await asyncio.to_thread(forecast_journal.record, result['evaluations'], result['model_source_sha256'])
@@ -532,8 +543,6 @@ async def process(data, history, publish=True):
         if 'period_length_seconds' not in origin and isinstance(s.get('periodLengthSeconds'), (int, float)):
             origin['period_length_seconds'] = s['periodLengthSeconds']
         card['origin'] = origin
-    await asyncio.to_thread(lifecycle.observe, snapshot.get('events', []))
-    RESULT_WAKE.set()
     data['priority_signals'] = cards
     data['research_candidates'] = result.get('researchCandidates', [])
     data['signal_diagnostics'] = result.get('diagnostics', {})

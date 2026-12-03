@@ -161,7 +161,7 @@ async def check_finals():
     global _CURSOR
     records = [r for r in life.rows() if (not r.get('result') or
         r['result'].get('evidence', {}).get('basis') == 'primary_completed_period')
-        and 30*60 <= life.now_ts()-r['sent_at'] < 7*86400]
+        and 0 <= life.now_ts()-r['sent_at'] < 7*86400]
     if not records:
         return
     state = life.export_state()
