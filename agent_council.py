@@ -254,6 +254,11 @@ def _fingerprint(event, target, prediction):
         "center": prediction.get("center"),
         "interval80": prediction.get("interval80"),
         "model_version": prediction.get("model_version"),
+        "markets": [{k: m.get(k) for k in ("target", "period", "line", "overOdds", "underOdds")}
+                    for m in (event.get("verified_total_markets") or []) if isinstance(m, dict)],
+        "team_history": [{k: (t.get("summary") or {}).get(k) for k in ("sample_size", "points_for", "points_against")}
+                         for t in ((event.get("team_history") or {}).get("teams") or []) if isinstance(t, dict)],
+        "conflicts": event.get("period_score_conflicts") or (event.get("statistics_quality") or {}).get("conflicts") or [],
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16], payload
@@ -265,7 +270,9 @@ def _change_reason(previous, current):
     fields = []
     for key, label in (("score", "счёт"), ("period_scores", "счёт периодов"), ("clock", "таймер"),
                        ("format", "формат"), ("statistics", "статистика"), ("recent_rate", "недавний темп"),
-                       ("center", "прогноз модели"), ("interval80", "диапазон")):
+                       ("center", "прогноз модели"), ("interval80", "диапазон"),
+                       ("markets", "линия рынка"), ("team_history", "история команд"),
+                       ("conflicts", "противоречия")):
         if previous.get(key) != current.get(key):
             fields.append(label)
     return "изменились: " + ", ".join(fields) if fields else "плановый цикл: входы без изменений"
@@ -373,6 +380,8 @@ def evaluate(event, target, prediction, now=None):
                         "reason": record["recalculation_reason"], "score": event.get("score"),
                         "period": event.get("period"), "clock": event.get("clock")})
         del history[:-_MAX_HISTORY]
+        while len(_HISTORY) > 500:
+            _HISTORY.pop(next(iter(_HISTORY)))
     record["recalculation_count"] = len(history)
     record["history"] = [
         {k: item.get(k) for k in ("at", "decision", "votes", "reason", "score", "period", "clock")}
