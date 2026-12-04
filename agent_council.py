@@ -243,6 +243,7 @@ def _fingerprint(event, target, prediction):
     payload = {
         "event": str(event.get("id") or ""),
         "target": target,
+        "snapshot_time": event.get("feed_checked_at_utc"),
         "period": event.get("period"),
         "score": event.get("score"),
         "period_scores": event.get("period_scores"),
@@ -268,7 +269,7 @@ def _change_reason(previous, current):
     if previous is None:
         return "первичный расчёт"
     fields = []
-    for key, label in (("score", "счёт"), ("period_scores", "счёт периодов"), ("clock", "таймер"),
+    for key, label in (("snapshot_time", "новый снимок"), ("score", "счёт"), ("period_scores", "счёт периодов"), ("clock", "таймер"),
                        ("format", "формат"), ("statistics", "статистика"), ("recent_rate", "недавний темп"),
                        ("center", "прогноз модели"), ("interval80", "диапазон"),
                        ("markets", "линия рынка"), ("team_history", "история команд"),
