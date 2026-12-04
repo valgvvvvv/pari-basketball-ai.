@@ -441,16 +441,17 @@ def status():
             'SELECT (SELECT count(*) FROM forecasts),(SELECT count(DISTINCT event_id) FROM forecasts),(SELECT count(DISTINCT forecast_id) FROM outcomes),(SELECT count(DISTINCT f.event_id) FROM labels l JOIN forecasts f ON f.id=l.forecast_id)').fetchone()))
         location = path().resolve()
         persistent = str(location).startswith('/var/data/') and Path('/var/data').is_dir()
+        calibrator_status = metrics().get('calibrator', {}).get('status', 'not_fitted')
         return {**counts, 'persistent': persistent, 'storage_path': str(location),
                 'storage': 'Render persistent disk' if persistent else 'temporary filesystem; history can be lost on restart or redeploy',
                 'calibrated': False, 'automatic_priority_enabled': False,
                 'readiness': {
                     'independent_results': 'missing' if counts['confirmed_games'] == 0 else 'collected_not_yet_validated',
-                    'calibrator': 'not_trained', 'independent_edge_test': 'not_completed',
+                    'calibrator': calibrator_status, 'independent_edge_test': 'not_completed',
                     'match_overtime_model': 'not_implemented',
                     'automatic_final_verification': 'Exact two-source lifecycle finals are reconciled to matching frozen research decisions; other games remain unresolved',
                     'sample_size_alone_enables_signals': False,
                     'next_step': 'Collect independently verified finals, train/calibrate on earlier games, and evaluate on untouched later games. Regulation and overtime targets must stay separate.'},
-                'reason': 'No independently validated calibrator/edge artifact for the current model'}
+                'reason': 'A shadow calibrator is not a production-approved calibrator; no independently validated edge artifact is available'}
     finally:
         db.close()
