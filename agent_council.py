@@ -281,6 +281,8 @@ def _change_reason(previous, current):
 def evaluate(event, target, prediction, now=None):
     """Run four debate rounds and return a non-production advisory record."""
     now = float(now if now is not None else time.time())
+    checked_at = _stamp(event.get("feed_checked_at_utc"))
+    age = now - checked_at if checked_at is not None else None
     fingerprint, current = _fingerprint(event, target, prediction)
     key = str(event.get("id") or "unknown") + ":" + target
     history = _HISTORY.setdefault(key, [])
