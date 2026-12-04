@@ -3,6 +3,41 @@ import unittest
 import learning_service
 
 
+class AgentCouncilPersistenceTests(unittest.TestCase):
+    def test_shadow_council_is_kept_with_the_frozen_learning_observation(self):
+        import json
+        import os
+        import tempfile
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            'LEARNING_STATE_PATH': str(Path(folder) / 'learning.sqlite3')
+        }):
+            checked = datetime.now(timezone.utc).isoformat()
+            event = {
+                'id': 'council-history-event', 'sport_id': 'unknown',
+                'team1': 'A', 'team2': 'B', 'start_time': checked,
+                'period': 2, 'period_count': 4, 'period_length_seconds': 600,
+                'raw': {'team1Id': '1', 'team2Id': '2'},
+                'period_scores': [[20, 18]],
+            }
+            prediction = {
+                'status': 'shadow', 'target': 'period', 'calibrated': False,
+                'priority': False, 'model_version': 'test-v1', 'center': 90.0,
+                'expected_remaining': 20.0, 'interval80': [80.0, 100.0],
+                'profile': 'core', 'cohort': 'universal', 'model_scope': 'universal_transfer',
+                'state': {'period_elapsed': 300},
+            }
+            council = {'decision': 'mixed_opinions', 'agent_count': 20,
+                       'telegram_impact': False, 'fingerprint': 'test-fingerprint'}
+            learning_service.observe(event, checked, {'period': prediction}, {'period': council})
+            rows = learning_service.export()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['prediction']['agent_council'], council)
+
+
 class ModelAssetUrlTests(unittest.TestCase):
     def test_release_asset_url_accepts_only_repository_asset_api_urls(self):
         asset = {'url':'https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/assets/12345'}
