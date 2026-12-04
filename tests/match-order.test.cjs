@@ -24,6 +24,14 @@ assert.deepEqual(rows.sort(core.compareLiveMatches).map(x=>x.id),['strong','weak
   'readiness tier sorts first; probability does not reorder matches');
 assert.equal(core.compareLiveMatches({id:'a',tier:0},{id:'b',tier:0}),-1,'stable ID tie prevents random order');
 console.log('match order: ready / caveat / missing-data tiers, market-independent readiness and stable ordering OK');
+let probabilityState=core.stableLiveQueue([
+  {id:'a',tier:0,probability:.60},{id:'b',tier:0,probability:.90}
+],null,0);
+assert.deepEqual(probabilityState.ids,['a','b'],'initial same-tier order is stable by ID, not probability');
+probabilityState=core.stableLiveQueue([
+  {id:'a',tier:0,probability:.40},{id:'b',tier:0,probability:.99}
+],probabilityState,30000);
+assert.deepEqual(probabilityState.ids,['a','b'],'probability changes never reshuffle matches');
 
 const ranks=(ta,tb)=>[{id:'a',tier:ta,formatOrder:0},{id:'b',tier:tb,formatOrder:0}];
 let state=core.stableLiveQueue(ranks(0,1),null,0);
