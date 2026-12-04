@@ -4534,14 +4534,26 @@ async def _fetch_pari_live_events(catalog_only: bool = False):
                     # Its field semantics (clock/countdown/periodClock/timeRemaining)
                     # are already specific to the active period; generic timerSeconds
                     # is a cumulative match clock and must not override the period clock.
-                    # Generic timerSeconds must not be verified from one
-                    # snapshot just because its value fits the quarter timeline.
-                    # Direction/scope comes from sequential observations; the
-                    # explicitly named per-period countdown is handled below.
-                    normalized_timer = _pari_normalize_timer(
-                        event.get("id"), timer_seconds, timer_direction, explicit_period,
-                        period_length_seconds, period_count, timer_paused, overtime_detected
+                    # A cumulative timer can be normalized from one snapshot
+                    # only when the period format comes from independent, trusted
+                    # evidence (competition registry, explicit format or match centre).
+                    # A format inferred from the same timer snapshot is circular
+                    # evidence: require sequential observations in that case.
+                    independent_format = (
+                        isinstance(period_format_source, dict)
+                        and period_format_source.get("rules_version") != "event_timeline_inference"
                     )
+                    normalized_timer = None
+                    if independent_format:
+                        normalized_timer = _pari_normalize_match_timer_against_period(
+                            timer_seconds, explicit_period, period_length_seconds,
+                            period_count, timer_paused
+                        )
+                    if normalized_timer is None:
+                        normalized_timer = _pari_normalize_timer(
+                            event.get("id"), timer_seconds, timer_direction, explicit_period,
+                            period_length_seconds, period_count, timer_paused, overtime_detected
+                        )
                     if normalized_timer.get("timer_scope") == "overtime":
                         overtime_detected = True
                         explicit_period = period_count + int(normalized_timer.get("overtime_period_index") or 1)
