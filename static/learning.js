@@ -18,6 +18,35 @@
     if(!available.length)return '';
     return '<span class="live-match-meta">Обучаемая модель · '+available.map(([t,p])=>(t==='match'?'Матч без ОТ':'Период')+': '+Number(p.center).toFixed(1)+(p.model_scope==='universal_transfer'?' (общая)':'')).join(' · ')+' · эксперимент</span>';
   }
+  function renderCouncil(c,target){
+    if(!c)return '';
+    const opinion={support:'за',challenge:'против',abstain:'воздержался',coordinator:'координатор'};
+    const votes=c.votes||{};
+    const targetLabel=target==='match'?'Матч':'Период';
+    const agents=(c.agents||[]).map(a=>'<tr><td>'+esc(a.name)+'</td><td>'+esc(opinion[a.initial_opinion]||a.initial_opinion)+'</td><td>'+esc(opinion[a.revised_opinion]||a.revised_opinion)+'</td><td>'+esc(a.reason||'')+'</td></tr>').join('');
+    const rounds=(c.rounds||[]).map(r=>{
+      const items=(r.items||[]).map(x=>{
+        const name=esc(x.agent_id||'координатор');
+        if(Array.isArray(x.counterarguments))return '<li><b>'+name+'</b>: встречных доводов '+Number(x.counterargument_count||0)+(x.counterarguments.length?' · '+x.counterarguments.map(y=>esc(y.agent_id)+': '+esc(y.reason)).join('; '):'')+'</li>';
+        if(x.revised!==undefined)return '<li><b>'+name+'</b>: '+esc(opinion[x.initial]||x.initial)+' → '+esc(opinion[x.revised]||x.revised)+' · '+esc(x.revision_reason||'')+'</li>';
+        if(x.opinion!==undefined)return '<li><b>'+name+'</b>: '+esc(opinion[x.opinion]||x.opinion)+' · '+esc(x.reason||'')+'</li>';
+        return '<li><b>'+name+'</b>: '+esc(x.label||x.decision||'')+' · '+esc(x.reason||'')+'</li>';
+      }).join('');
+      return '<details><summary>Раунд '+Number(r.number)+'. '+esc(r.name)+' — '+esc(r.summary||'')+'</summary><ul>'+items+'</ul></details>';
+    }).join('');
+    const history=(c.history||[]).slice(-6).map(h=>'<li>'+esc(h.at||'')+' · '+esc(h.decision||'')+' · '+esc(h.reason||'')+(h.score?' · счёт '+h.score.join(':'):'')+(h.clock?' · '+esc(h.clock):'')+'</li>').join('');
+    return '<section class="agent-council"><h3>Совет агентов · '+targetLabel+'</h3>'+
+      '<p><b>'+esc(c.decision_label||'Ожидаем анализ')+'</b> · 19 специалистов + главный координатор</p>'+
+      '<p>За: '+Number(votes.support||0)+' · против: '+Number(votes.challenge||0)+' · воздержались: '+Number(votes.abstain||0)+
+      ' · пересчётов по изменившимся входам: '+Number(c.recalculation_count||0)+'</p>'+
+      '<p class="muted">Последний пересчёт: '+esc(c.recalculation_reason||'нет данных')+' · '+esc(c.recalculated_at_utc||'')+'</p>'+
+      '<details class="agent-council-details"><summary>Показать все 20 мнений и четыре раунда обсуждения</summary>'+
+      '<div class="table-wrap"><table><thead><tr><th>Агент</th><th>Первичное мнение</th><th>После обсуждения</th><th>Основание</th></tr></thead><tbody>'+agents+'</tbody></table></div>'+
+      rounds+'</details>'+
+      (history?'<details><summary>История пересчётов</summary><ol>'+history+'</ol></details>':'')+
+      '<p class="muted">'+esc(c.engine_disclosure||'Алгоритмический теневой анализ.')+
+      ' Совет работает в Shadow: не меняет дополнительный прогноз, основной прогноз, вероятность, допуск или Telegram-сигналы.</p></section>';
+  }
   function render(ev,match,period){
     const panel=root.document?.getElementById('learningForecast');if(!panel)return;
     let evaluations=[];
@@ -34,7 +63,7 @@
         '<p class="muted">Обучение: '+p.train_games+' матчей · историческая проверка: '+p.report.games+' · средняя ошибка '+p.report.mae.toFixed(1)+' оч.'+(finite(p.report.tempo_mae)?' · на одинаковых снимках: модель '+Number(p.report.tempo_comparable_mae??p.report.mae).toFixed(1)+' / простой темп '+p.report.tempo_mae.toFixed(1)+' оч.':'')+(p.model_scope==='universal_transfer'?' Это результаты исходной истории, не подтверждённая точность текущей лиги.':'')+'</p>'+
         '<p class="muted">'+(p.profile==='full'?'Применён профиль со статистикой бросков, потерь, подборов и командных фолов.':p.profile==='universal'?'Учитываются счёт, часы, формат, стадия игры, разница счёта и доступная динамика результативности. В начале игры прогноз предварительный.':'Применён профиль счёта, времени, прошлых периодов и недавней результативности. Расширенная статистика пока не имеет обученных весов.')+'</p>'+
         '<details><summary>Границы проверки</summary><p>Историческое воспроизведение протоколов; это не подтверждённый результат в реальном лайве. Номинальный диапазон 80%, наблюдаемое покрытие на проверке '+(p.report.interval80_coverage*100).toFixed(1)+'%. Модель '+esc(p.model_version)+'. Диапазон не является гарантией. Все прогнозы сохраняются до исходов.</p></details></div>';
-    }).join('')+'</div><p class="warn">Экспериментальная модель. Она не повышает уверенность основного сигнала автоматически.</p>';
+    }).join('')+'</div>'+['match','period'].map(t=>renderCouncil(ev.agent_council?.[t],t)).join('')+'<p class="warn">Экспериментальная модель. Она не повышает уверенность основного сигнала автоматически.</p>';
   }
   async function status(){
     const panel=root.document?.getElementById('learningStatus');if(!panel)return;
