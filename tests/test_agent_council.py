@@ -70,6 +70,8 @@ class AgentCouncilTests(unittest.TestCase):
         self.assertEqual(len(result["rounds"][0]["items"]), 19)
         self.assertEqual(len(result["rounds"][2]["items"]), 19)
         self.assertIn(result["decision"], {"supports_shadow", "challenges_shadow", "mixed_opinions", "insufficient_evidence"})
+        self.assertEqual(result["data_quality"]["status"], "adequate_for_shadow_review")
+        self.assertFalse(result["admission_status"]["production_eligible"])
 
     def test_missing_inputs_abstain_instead_of_becoming_zero(self):
         prediction = copy.deepcopy(self.prediction)
@@ -78,6 +80,7 @@ class AgentCouncilTests(unittest.TestCase):
         by_id = {a["id"]: a for a in result["agents"]}
         for key in ("field_goal_volume", "free_throw_volume", "offensive_rebounds", "turnovers", "team_fouls"):
             self.assertEqual(by_id[key]["revised_opinion"], "abstain")
+        self.assertEqual(result["data_quality"]["status"], "limited")
 
     def test_debate_can_weaken_support_after_independent_high_severity_challenges(self):
         event = copy.deepcopy(self.event)
