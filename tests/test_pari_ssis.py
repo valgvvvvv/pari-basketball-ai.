@@ -156,7 +156,9 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError('market card unavailable')
             return d['response']
         with patch.object(pari_data,'request_json',side_effect=request), \
-             patch.dict(pari_data._METADATA,{},clear=True):
+             patch.dict(pari_data._METADATA,{},clear=True), \
+             patch.dict(pari_data._CENTRES,{},clear=True), \
+             patch.dict(pari_data._DETAILS,{},clear=True):
             await pari_data.enrich_payload(None,'https://line-vk01-w.pb06e2-resources.ru',payload)
         self.assertIn('/sportscast/events',calls)
         centre = payload['pari_match_centres'][str(d['event']['id'])]
@@ -178,7 +180,9 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             raise RuntimeError('market card unavailable')
 
         with patch.object(pari_data,'request_json',side_effect=request), \
-             patch.dict(pari_data._METADATA,{},clear=True):
+             patch.dict(pari_data._METADATA,{},clear=True), \
+             patch.dict(pari_data._CENTRES,{},clear=True), \
+             patch.dict(pari_data._DETAILS,{},clear=True):
             await pari_data.enrich_payload(None,'https://line-vk01-w.pb06e2-resources.ru',payload)
         self.assertTrue(centre_loaded.is_set())
         centre = payload['pari_match_centres'][str(d['event']['id'])]
