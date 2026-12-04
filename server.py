@@ -2938,13 +2938,13 @@ def _pari_normalize_timer(event_id, timer_seconds, timer_direction, period_numbe
 
     moving = [v for v in intervals if v in ("up", "down")]
     observed = None
-    # One clean, timestamp-bounded interval is sufficient to establish the
-    # direction after a service restart. Pauses are ignored; conflicting or
-    # inconsistent movement still requires fresh agreeing evidence.
+    # A single interval is not enough: transient feed jumps and timestamp
+    # jitter can imitate a running clock. Require two consecutive, agreeing
+    # movement intervals (at least three observations in the same period).
     informative = [v for v in intervals[-4:] if v in ("up", "down", "inconsistent")]
-    if informative and informative[-1] in ("up", "down"):
-        if len(informative) == 1 or informative[-2] == informative[-1]:
-            observed = informative[-1]
+    if (len(informative) >= 2 and informative[-1] in ("up", "down")
+            and informative[-2] == informative[-1]):
+        observed = informative[-1]
     evidence_pairs = []
     for a, b in zip(history, history[1:]):
         if a["period"] != b["period"]:
@@ -4534,15 +4534,14 @@ async def _fetch_pari_live_events(catalog_only: bool = False):
                     # Its field semantics (clock/countdown/periodClock/timeRemaining)
                     # are already specific to the active period; generic timerSeconds
                     # is a cumulative match clock and must not override the period clock.
-                    normalized_timer = _pari_normalize_match_timer_against_period(
-                        timer_seconds, explicit_period, period_length_seconds,
-                        period_count, timer_paused
+                    # Generic timerSeconds must not be verified from one
+                    # snapshot just because its value fits the quarter timeline.
+                    # Direction/scope comes from sequential observations; the
+                    # explicitly named per-period countdown is handled below.
+                    normalized_timer = _pari_normalize_timer(
+                        event.get("id"), timer_seconds, timer_direction, explicit_period,
+                        period_length_seconds, period_count, timer_paused, overtime_detected
                     )
-                    if normalized_timer is None:
-                        normalized_timer = _pari_normalize_timer(
-                            event.get("id"), timer_seconds, timer_direction, explicit_period,
-                            period_length_seconds, period_count, timer_paused, overtime_detected
-                        )
                     if normalized_timer.get("timer_scope") == "overtime":
                         overtime_detected = True
                         explicit_period = period_count + int(normalized_timer.get("overtime_period_index") or 1)
