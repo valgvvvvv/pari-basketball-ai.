@@ -179,3 +179,20 @@ html,body,#selectedMatch{overflow-anchor:none}
 .research-card span,.research-signal{color:#a8d0fa}
 .research-signal{display:block;font-size:12px;padding:6px 0}
 .live-match.live-match-research{border:2px solid #5986b6;background:#182437}
+
+
+/* Shadow multi-agent review inside the existing learning forecast panel. */
+.agent-council{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);min-width:0}
+.agent-council h3{margin:0 0 8px}
+.agent-council>p{margin:6px 0}
+.agent-council details{margin-top:8px}
+.agent-council .table-wrap{max-width:100%;overflow-x:auto}
+.agent-council table{width:100%;min-width:620px;border-collapse:collapse;table-layout:fixed}
+.agent-council th,.agent-council td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere;font-size:12px}
+.agent-council th:nth-child(1){width:19%}
+.agent-council th:nth-child(2),.agent-council th:nth-child(3){width:14%}
+.agent-council th:nth-child(4){width:53%}
+.agent-council ul,.agent-council ol{padding-left:20px}
+.agent-council li{margin:6px 0;overflow-wrap:anywhere}
+.agent-council-details>summary{font-weight:700;cursor:pointer}
+@media(max-width:600px){.agent-council table{min-width:560px}.agent-council th,.agent-council td{font-size:11px;padding:6px}}
