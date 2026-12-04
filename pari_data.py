@@ -17,6 +17,7 @@ from pathlib import Path
 CATALOG = json.loads(Path(__file__).with_name('pari_total_catalog.json').read_text(encoding='utf-8'))
 _METADATA = {}
 _DETAILS = {}
+_CENTRES = {}
 
 
 async def request_json(client, host, path, params, timeout):
@@ -185,8 +186,14 @@ async def enrich_payload(client, host, payload, known_formats=None):
     centres = {}
 
     async def match_centre(event):
-        """Load the score/statistics stream independently of the slower market card."""
-        info = infos[str(event['id'])]
+        """Load score/statistics independently; reuse a short-lived exact-event snapshot."""
+        identity = str(event['id'])
+        cache_key = (host, identity)
+        cached_centre = _CENTRES.get(cache_key)
+        if cached_centre and now - cached_centre['saved'] < 10:
+            centres[identity] = copy.deepcopy(cached_centre['centre'])
+            return
+        info = infos[identity]
         known = (known_formats or {}).get(str(event.get('sportId')), {})
         known_regular = (known.get('period_count'), known.get('period_length_seconds')) in ((4,600),(4,720),(2,1200))
         if not (explicit_format(event, info, source) or
@@ -207,14 +214,18 @@ async def enrich_payload(client, host, payload, known_formats=None):
             except Exception:
                 diagnostics['match_centre_errors'] += 1
                 centre = {'statistics': [], 'periods': [], 'diagnostics': {'state': 'request_failed'}}
-            centres[str(event['id'])] = centre
+            centres[identity] = centre
+            if centre.get('diagnostics', {}).get('state') != 'request_failed':
+                _CENTRES[cache_key] = {'saved': time.monotonic(), 'centre': copy.deepcopy(centre)}
             if centre['diagnostics']['state'] == 'score_reconciled':
                 break
 
     async def card(event):
         identity = (host, str(event['id']))
-        stored = None  # A cached card must never roll a newer list snapshot backwards.
-        if stored is None:
+        stored = _DETAILS.get(identity)
+        # Market-card metadata changes less frequently than the live scoreboard.
+        # Reuse it briefly to avoid repeating four detail requests every poll.
+        if not stored or time.monotonic() - stored.get('saved', 0) >= 30:
             async with sem:
                 try:
                     detail = await request_json(client, host, '/events/event',
