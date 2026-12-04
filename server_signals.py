@@ -60,7 +60,9 @@ def experimental_enabled():
 
 
 def notification_mode():
-    return 'experimental' if experimental_enabled() else 'confirmed_only'
+    # Two-tier delivery is the normal mode when the bot is enabled. The legacy
+    # flag remains an explicit emergency switch for confirmed-only operation.
+    return 'confirmed_only' if os.environ.get('SIGNAL_CONFIRMED_ONLY') == '1' else 'two_tier'
 
 
 def notification_policy_allows(card):
@@ -187,22 +189,40 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
-    """Select only verified quarter signals; never forward preview calculations."""
-    if not experimental_enabled():
-        STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
-        return []
+    """Return strict verified signals plus clearly labeled preliminary quarter observations."""
     candidates = list(result.get('cards', [])) + list(result.get('researchCandidates', []))
-    selected = experimental_cards({'researchCandidates': candidates})
+    confirmed = experimental_cards({'researchCandidates': candidates}) if os.environ.get('SIGNAL_CONFIRMED_ONLY') != '1' else []
+    # A strict signal always wins over a preliminary observation for the same
+    # event/quarter. Preliminary calculations are never promoted to confidence.
+    confirmed_keys = {
+        (str(card.get('event')), card.get('signal', {}).get('target'),
+         card.get('signal', {}).get('period'))
+        for card in confirmed
+    }
+    preliminary = []
+    if os.environ.get('SIGNAL_CONFIRMED_ONLY') != '1':
+        raw_calculations = result.get('calculationCandidates') or calculation_direction_cards(result)
+        for card in raw_calculations:
+            signal = card.get('signal') or {}
+            identity = (str(card.get('event')), signal.get('target'), signal.get('period'))
+            if identity in confirmed_keys:
+                continue
+            # Only quarter observations in the same verified 4-8 minute window.
+            if signal.get('target') != 'quarter' or not notification_policy_allows(card):
+                continue
+            preliminary.append({**card, 'experimental': True, 'calculation_only': True})
     STATUS['selection_diagnostics'] = {
         **STATUS.get('selection_diagnostics', {}),
-        'mode': 'verified_quarter_only' if selected else 'no_verified_quarter_signal',
+        'mode': 'two_tier' if confirmed or preliminary else 'no_eligible_quarter_signal',
         'site_priority_seen': len(result.get('cards', [])),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
-        'calculation_selected': 0, 'selected': len(selected),
-        'policy': 'verified_quarter_4_to_8_minutes_only',
+        'confirmed_selected': len(confirmed),
+        'preliminary_selected': len(preliminary),
+        'selected': len(confirmed) + len(preliminary),
+        'policy': 'quarter_4_to_8_minutes_only',
     }
-    return selected
+    return confirmed + preliminary
 
 def message_for(card):
     if not card.get('experimental'):
