@@ -284,6 +284,12 @@ def evaluate(event, target, prediction, now=None):
     now = float(now if now is not None else time.time())
     checked_at = _stamp(event.get("feed_checked_at_utc"))
     age = now - checked_at if checked_at is not None else None
+    quality = event.get("statistics_quality") or {}
+    conflicts = list(quality.get("conflicts") or [])
+    if event.get("score_conflict"):
+        conflicts.append("score_conflict")
+    if event.get("identity_conflict"):
+        conflicts.append("identity_conflict")
     fingerprint, current = _fingerprint(event, target, prediction)
     key = str(event.get("id") or "unknown") + ":" + target
     history = _HISTORY.setdefault(key, [])
