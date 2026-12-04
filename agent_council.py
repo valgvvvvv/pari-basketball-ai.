@@ -33,7 +33,7 @@ SPECIALISTS = (
 )
 COORDINATOR = ("coordinator", "Главный координатор", "coordination")
 _HISTORY = {}
-_MAX_HISTORY = 8
+_MAX_HISTORY = 12
 
 
 def _finite(value):
