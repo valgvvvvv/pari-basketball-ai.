@@ -339,7 +339,7 @@ def agent_accuracy():
     """Descriptive per-agent interval-coverage review from completed PARI periods."""
     now = time.time()
     cached = _AGENT_ACCURACY_CACHE.get("value")
-    if cached is not None and now - _AGENT_ACCURACY_CACHE.get("at", 0) < 60:
+    if cached is not None and now - _AGENT_ACCURACY_CACHE.get("at", 0) < 300:
         return cached
     rows = export(after_cursor=0, limit=20000)
     latest = {}
@@ -412,7 +412,7 @@ def agent_accuracy():
         "metric": "support is validated when the final period total lands inside the frozen 80% interval; challenge is validated when it lands outside",
         "per_agent": per_agent,
         "production_eligible": False,
-        "note": "Descriptive diagnostic only. It does not change model weights, forecasts, signal priority or Telegram.",
+        "note": "Only independently captured completed PARI periods are scored; the unfinished/final period is not guessed. Descriptive diagnostic only; no model, signal or Telegram changes.",
         "evaluated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
     }
     _AGENT_ACCURACY_CACHE["at"] = now
