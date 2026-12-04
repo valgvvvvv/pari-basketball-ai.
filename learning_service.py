@@ -332,6 +332,94 @@ def export(after_cursor=0, limit=20000):
         db.close()
 
 
+_AGENT_ACCURACY_CACHE = {"at": 0.0, "value": None}
+
+
+def agent_accuracy():
+    """Descriptive per-agent interval-coverage review from completed PARI periods."""
+    now = time.time()
+    cached = _AGENT_ACCURACY_CACHE.get("value")
+    if cached is not None and now - _AGENT_ACCURACY_CACHE.get("at", 0) < 60:
+        return cached
+    rows = export(after_cursor=0, limit=20000)
+    latest = {}
+    for row in rows:
+        if row.get("target") != "period":
+            continue
+        period = row.get("period")
+        actual_row = (row.get("primary_periods") or {}).get(str(period))
+        prediction = row.get("prediction") or {}
+        interval = prediction.get("interval80")
+        center = prediction.get("center")
+        score = (actual_row or {}).get("score")
+        if (not isinstance(score, list) or len(score) != 2 or
+                not all(model.number(v) and v >= 0 for v in score) or
+                not isinstance(interval, list) or len(interval) != 2 or
+                not all(model.number(v) for v in interval) or not model.number(center)):
+            continue
+        event_id = str(row.get("event_id") or "")
+        if not event_id:
+            continue
+        key = (event_id, period)
+        captured = row.get("captured_at") or 0
+        if key not in latest or captured >= latest[key]["captured_at"]:
+            latest[key] = {
+                "captured_at": captured,
+                "actual": sum(score),
+                "interval": interval,
+                "center": center,
+                "agents": (prediction.get("agent_council") or {}).get("agents") or [],
+            }
+
+    totals = {}
+    for sample in latest.values():
+        covered = sample["interval"][0] <= sample["actual"] <= sample["interval"][1]
+        for agent in sample["agents"]:
+            agent_id = agent.get("id")
+            if not agent_id or agent_id == "coordinator":
+                continue
+            row = totals.setdefault(agent_id, {
+                "id": agent_id, "name": agent.get("name") or agent_id,
+                "support": 0, "support_hit": 0, "challenge": 0,
+                "challenge_miss": 0, "abstain": 0,
+            })
+            stance = agent.get("revised_opinion")
+            if stance == "support":
+                row["support"] += 1
+                row["support_hit"] += int(covered)
+            elif stance == "challenge":
+                row["challenge"] += 1
+                row["challenge_miss"] += int(not covered)
+            else:
+                row["abstain"] += 1
+
+    per_agent = []
+    for row in sorted(totals.values(), key=lambda x: x["name"]):
+        decisions = row["support"] + row["challenge"]
+        correct = row["support_hit"] + row["challenge_miss"]
+        per_agent.append({
+            **row,
+            "decisions": decisions,
+            "correct_diagnostics": correct,
+            "diagnostic_accuracy": correct / decisions if decisions else None,
+            "support_interval_coverage": row["support_hit"] / row["support"] if row["support"] else None,
+            "challenge_interval_miss_rate": row["challenge_miss"] / row["challenge"] if row["challenge"] else None,
+        })
+    result = {
+        "status": "available" if len(latest) >= 10 else "insufficient_sample",
+        "evaluated_game_periods": len(latest),
+        "minimum_game_periods": 10,
+        "metric": "support is validated when the final period total lands inside the frozen 80% interval; challenge is validated when it lands outside",
+        "per_agent": per_agent,
+        "production_eligible": False,
+        "note": "Descriptive diagnostic only. It does not change model weights, forecasts, signal priority or Telegram.",
+        "evaluated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+    }
+    _AGENT_ACCURACY_CACHE["at"] = now
+    _AGENT_ACCURACY_CACHE["value"] = result
+    return result
+
+
 def status():
     a = artifact()
     return dict(schema=model.SCHEMA, version=a['version'], calibrated=False, automatic_priority_enabled=False,
