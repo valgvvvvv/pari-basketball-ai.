@@ -42,6 +42,10 @@ Positions are support, challenge, or abstain. They are not calibrated probabilit
 
 The council runs as part of the existing 30-second LIVE snapshot refresh. A changed score, period, clock, format, statistic, recent tempo, forecast, interval, market line, team-history summary, or conflict creates a new history entry. Identical inputs are recalculated but do not create duplicate history entries. The in-memory view is bounded to eight changes per event/target; immutable learning observations retain the council snapshot when the learning challenger has a shadow forecast.
 
+## Per-agent outcome review
+
+The learning pipeline joins frozen council opinions to independently reconciled two-source completed period totals. It keeps only the latest observation per event/period, then reports each specialist's support interval-coverage rate, challenge interval-miss rate, and combined diagnostic accuracy. At least ten completed game-periods are required before the summary is marked available. The aggregate is stored with the GitHub learning checkpoint and shown in the existing learning panel. Match-level agent accuracy is not claimed here; only completed period outcomes are included.
+
 ## Safety boundary
 
 - Shadow mode only.
