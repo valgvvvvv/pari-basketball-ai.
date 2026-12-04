@@ -5638,6 +5638,11 @@ def learning_export(after_cursor: int = 0, limit: int = 20000):
                     media_type='application/x-ndjson', headers={'Cache-Control':'no-store'})
 
 
+@app.get('/api/learning/agent-accuracy')
+def learning_agent_accuracy():
+    return learning_service.agent_accuracy()
+
+
 LIVE_BACKGROUND_REFRESH_SECONDS = 30
 
 
