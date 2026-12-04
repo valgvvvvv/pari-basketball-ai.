@@ -119,14 +119,34 @@ def state_from_event(event, target, checked, strict=True):
     if candidates:
         e, value = max(candidates)
         recent_rate = (sum(score)-value)/((elapsed-e)/60)
-    statistics = {}
-    for r in event.get('external_statistics') or []:
-        k = r.get('metric_key')
-        if (k not in model.METRICS or r.get('calculation_eligible') is not True or r.get('target') not in (None, 'match')
-                or (r.get('score_basis') is not None and r['score_basis'] != score)):
-            continue
+    # Match totals and period totals are separate evidence scopes. Never feed
+    # cumulative match statistics into a quarter/half model.
+    if target == 'period':
+        stat_rows = [
+            r for r in (event.get('period_statistics') or []) + (event.get('external_statistics') or [])
+            if isinstance(r, dict)
+            and r.get('metric_key') in model.METRICS
+            and r.get('calculation_eligible') is True
+            and r.get('target') == 'period'
+            and r.get('target_period', r.get('period')) == period
+            and (r.get('period_score_basis') is None or r.get('period_score_basis') == ps)
+        ]
+    else:
+        stat_rows = [
+            r for r in (event.get('external_statistics') or [])
+            if isinstance(r, dict)
+            and r.get('metric_key') in model.METRICS
+            and r.get('calculation_eligible') is True
+            and r.get('target') in (None, 'match')
+            and (r.get('score_basis') is None or r.get('score_basis') == score)
+        ]
+    candidates = {}
+    for r in stat_rows:
         if model.number(r.get('home')) and model.number(r.get('away')):
-            statistics[k] = r['home']+r['away']
+            candidates.setdefault(r['metric_key'], set()).add(r['home'] + r['away'])
+    # Conflicting eligible sources are withheld instead of selecting an
+    # arbitrary value. Other independent metrics remain usable.
+    statistics = {key: next(iter(values)) for key, values in candidates.items() if len(values) == 1}
     # Team fouls are NOT inferred from personal-foul totals or generic 'fouls'.
     if (elapsed == 0 and sum(score) > 0) or (pe == 0 and ps is not None and sum(ps) > 0):
         raise ValueError('Нулевой игровой таймер не согласован с набранными очками')
