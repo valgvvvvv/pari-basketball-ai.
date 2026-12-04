@@ -7,7 +7,7 @@ import agent_council
 
 class AgentCouncilTests(unittest.TestCase):
     def setUp(self):
-        agent_council._HISTORY.clear()
+        agent_council._HISTORY.clear()\n        agent_council._COUNTS.clear()
         self.now = datetime.now(timezone.utc)
         self.event = {
             "id": "council-test",
