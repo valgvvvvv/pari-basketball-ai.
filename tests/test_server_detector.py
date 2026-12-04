@@ -58,7 +58,7 @@ class DetectorTests(unittest.TestCase):
             actual = json.loads(engine.eval('JSON.stringify(serverPriorityCards('+json.dumps(data)+'))'))
             calls = json.loads(engine.eval('JSON.stringify(globalThis.__simulationCalls)'))
         self.assertEqual(actual['errors'], [])
-        self.assertEqual(calls, [20000])
+        self.assertEqual(calls, [5000])
         self.assertTrue(all(r['decision']['target'] != 'match' for r in actual['evaluations']))
         self.assertTrue(any(r['target'] == 'match' for r in actual['diagnostics']['modelBlockers']))
 

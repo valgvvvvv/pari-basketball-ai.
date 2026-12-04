@@ -284,7 +284,7 @@ def observe(event, checked, predictions, councils=None):
         db.close()
 
 
-def attach(data, histories):
+def attach(data, histories, persist=True):
     for event in data.get('events') or []:
         try:
             e = {**event, 'recent_snapshots': histories.get(str(event.get('id')), [])}
@@ -306,13 +306,25 @@ def attach(data, histories):
                     }
             event['learning'] = predictions
             event['agent_council'] = councils
-            observe(e, data.get('checked_at_utc'), predictions, councils)
+            if persist:
+                observe(e, data.get('checked_at_utc'), predictions, councils)
         except (OSError, sqlite3.Error):
             # Isolate storage failure from the live feed, but never silently claim capture.
             event['learning'] = {t: dict(status='waiting', reason='Хранилище обучения недоступно', priority=False, calibrated=False) for t in ('match', 'period')}
         finally:
             event.pop('learning_markets', None)
             event.pop('learning_baselines', None)
+
+
+def persist_attached(data, histories):
+    """Persist already calculated shadow predictions without delaying delivery."""
+    for event in data.get('events') or []:
+        predictions = event.get('learning') or {}
+        councils = event.get('agent_council') or {}
+        if not predictions:
+            continue
+        e = {**event, 'recent_snapshots': histories.get(str(event.get('id')), [])}
+        observe(e, data.get('checked_at_utc'), predictions, councils)
 
 
 def export(after_cursor=0, limit=20000):

@@ -391,6 +391,10 @@ async def deliver(cards, current_only=False):
             failures = []
             decisions = []
             policy_rejections = {}
+            # One immutable lifecycle snapshot is enough for the whole delivery
+            # batch. Refresh it in memory after a successful registration instead
+            # of reopening and rereading SQLite for every Telegram card.
+            records = await asyncio.to_thread(lifecycle.rows)
             for card in cards:
                 if not notification_policy_allows(card):
                     signal = card.get('signal') or {}
@@ -431,7 +435,6 @@ async def deliver(cards, current_only=False):
                     STATUS['error'] = 'notification_missing_saved_forecast'
                     decision['state'] = 'missing_saved_forecast'
                     continue
-                records = await asyncio.to_thread(lifecycle.rows)
                 # The source can replace a card while the database read awaits.
                 # Never send a superseded or newly expired queue item.
                 if current_only:
@@ -489,9 +492,17 @@ async def deliver(cards, current_only=False):
                 try:
                     lifecycle.register(card, result.get('message_id') if isinstance(result, dict) else None, message_for(card),
                                        result.get('date') if isinstance(result, dict) else None)
+                    records.append({
+                        'id': card['forecast_id'],
+                        'message_id': result.get('message_id') if isinstance(result, dict) else None,
+                        'sent_at': result.get('date', sent_at) if isinstance(result, dict) else sent_at,
+                        'payload': {'event': str(card['event']), 'teams': card['teams'],
+                                    'signal': card['signal'], 'origin': card.get('origin', {})},
+                        'result': None,
+                    })
                     if root:
-                        for saved in [r for r in lifecycle.rows() if r['message_id'] == root['message_id']]:
-                            lifecycle.mark_edited(saved['id'], rendered)
+                        await asyncio.gather(*(asyncio.to_thread(lifecycle.mark_edited, saved['id'], rendered)
+                                               for saved in records if saved['message_id'] == root['message_id']))
                 except Exception:
                     STATUS['lifecycle_error'] = 'delivery_receipt_not_saved'
                 try:
@@ -523,6 +534,7 @@ async def process(data, history, publish=True):
     # Grade previously sent forecasts before calculating or queueing anything
     # from this new snapshot. A coherent later period is enough; do not wait for
     # an arbitrary wall-clock delay once PARI has already moved to the next period.
+    process_started = time.perf_counter()
     before = await asyncio.to_thread(lifecycle.rows)
     await asyncio.to_thread(lifecycle.observe, snapshot.get('events', []))
     after = await asyncio.to_thread(lifecycle.rows)
@@ -531,9 +543,12 @@ async def process(data, history, publish=True):
         0, sum(not row.get('result') for row in before) - sum(not row.get('result') for row in after))
     STATUS['previous_results_checked_at_utc'] = datetime.now(timezone.utc).isoformat()
     RESULT_WAKE.set()
+    lifecycle_finished = time.perf_counter()
     result = await asyncio.to_thread(server_detector.calculate, snapshot)
+    detector_finished = time.perf_counter()
     import forecast_journal
     identities = await asyncio.to_thread(forecast_journal.record, result['evaluations'], result['model_source_sha256'])
+    journal_finished = time.perf_counter()
     cards = result['cards']
     saved = {}
     for row, identity in zip(result['evaluations'], identities):
@@ -570,6 +585,12 @@ async def process(data, history, publish=True):
                   research_candidates=result.get('researchCandidates', []),
                   diagnostics=result.get('diagnostics', {}),
                   coverage=result.get('coverage', {}))
+    STATUS['processing_breakdown_seconds'] = {
+        'lifecycle': round(lifecycle_finished-process_started, 3),
+        'detector': round(detector_finished-lifecycle_finished, 3),
+        'journal': round(journal_finished-detector_finished, 3),
+        'total': round(time.perf_counter()-process_started, 3),
+    }
     if publish:
         queue_notifications(data, result)
     return result

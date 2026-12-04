@@ -1,6 +1,7 @@
 """Run the deployed frontend's exact pure forecast functions without a browser."""
 import json
 import hashlib
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -41,10 +42,10 @@ function serverPriorityCards(data){
   if(!info||![2,4].includes(info.periods))coverage.unconfirmedFormats++;
   if(!clock||!Number.isFinite(elapsed)||ev.timer_semantics_verified!==true)coverage.unverifiedClocks++;
   const matchWindow=valid&&info.periods===4&&period===4&&elapsed>=120;
-  // Use 20,000 seeded draws for an early full-match projection and retain
+  // Use a small seeded preview outside the actionable Q4 window and retain
   // 100,000 draws only at the Q4 watchlist horizon. Early forecasts remain
   // calculation-only because evaluateSignals marks them outside the robust window.
-  const match=valid?automaticForecast(ev,{simulations:matchWindow?100000:20000}):
+  const match=valid?automaticForecast(ev,{simulations:matchWindow?100000:5000}):
     {ready:false,reason:'Не подтверждён формат или таймер'};
   const quarter=automaticQuarterForecast(ev,match); // Cheap analytic calculation also retains rejected period checkpoints.
   if(match.ready)coverage.eventsWithMatchForecast++;else coverage.eventsWithoutMatchForecast++;
@@ -109,6 +110,7 @@ function serverPriorityCards(data){
 """
 
 
+@lru_cache(maxsize=1)
 def source_bundle():
     source = (ROOT / 'static' / 'app.js').read_text(encoding='utf-8')
     if source.count(BOUNDARY) != 1:

@@ -5279,6 +5279,14 @@ async def _refresh_live_for_api():
 
 
 _LIVE_REFRESH_LOCK = asyncio.Lock()
+_LEARNING_PERSIST_TASK = None
+
+
+async def _persist_learning_snapshot(data, histories):
+    try:
+        await asyncio.to_thread(learning_service.persist_attached, data, histories)
+    except Exception as exc:
+        emit_diagnostic('LEARNING_PERSIST_BACKGROUND', {'error': type(exc).__name__}, level='warning')
 
 
 async def _refresh_live_snapshot():
@@ -5299,8 +5307,14 @@ async def _refresh_live_snapshot():
                 ids = ','.join(str(e.get('id')) for e in data.get('events', []))
                 history = await asyncio.to_thread(archive_recent, 10, ids)
                 detector_result = await server_signals.process(data, history['events'], publish=False)
-                await asyncio.to_thread(learning_service.attach, data, history['events'])
+                # Calculate the challenger before delivery review, but persist its
+                # experimental history after the Telegram queue has been released.
+                await asyncio.to_thread(learning_service.attach, data, history['events'], False)
                 server_signals.queue_notifications(data, detector_result)
+                global _LEARNING_PERSIST_TASK
+                if _LEARNING_PERSIST_TASK is None or _LEARNING_PERSIST_TASK.done():
+                    _LEARNING_PERSIST_TASK = asyncio.create_task(
+                        _persist_learning_snapshot(copy.deepcopy(data), copy.deepcopy(history['events'])))
                 data['recent_snapshots_by_event'] = history['events']
             except Exception as exc:
                 server_signals.STATUS['error'] = type(exc).__name__
@@ -5660,8 +5674,8 @@ async def _live_snapshot_collector_loop():
         await asyncio.sleep(max(1, LIVE_BACKGROUND_REFRESH_SECONDS - elapsed))
 
 
-@app.on_event('startup')
 async def start_live_snapshot_collector():
+    """Compatibility entry point; the five-second archive collector owns refreshes."""
     asyncio.create_task(_live_snapshot_collector_loop())
 
 

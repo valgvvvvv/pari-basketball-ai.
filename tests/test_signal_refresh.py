@@ -82,8 +82,9 @@ class SharedRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(server._PARI_LIVE_CACHE, {})
 
     async def test_queue_is_published_after_challenger_attachment(self):
-        def attach(data,history):
+        def attach(data,history,persist=True):
             self.assertFalse(self.process.await_args.kwargs['publish'])
+            self.assertFalse(persist)
             data['events'][0]['learning']={'period':{'status':'shadow'}}
         def queued(data,result):
             self.assertEqual(data['events'][0]['learning']['period']['status'],'shadow')
