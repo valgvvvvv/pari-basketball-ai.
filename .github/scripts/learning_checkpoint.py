@@ -1,4 +1,5 @@
 """Private continuation checkpoint; publish aggregate shadow weights only."""
+import hashlib
 import io
 import json
 import os
@@ -53,9 +54,23 @@ def publish():
             body='Aggregate shadow model weights. Historical replay is not independently verified live performance. No automatic betting-signal promotion.'))
     name = 'learning-model-'+artifact['version']+'.json'
     assets = list(pages('/repos/'+REPO+'/releases/'+str(release['id'])+'/assets'))
-    if any(a['name'] == name for a in assets):
-        print('Model weights unchanged; no duplicate release asset')
-        return
+    existing = next((a for a in assets if a['name'] == name), None)
+    if existing:
+        local_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        remote_digest = str(existing.get('digest') or '').lower().removeprefix('sha256:')
+        if remote_digest:
+            unchanged = remote_digest == local_digest
+        else:
+            remote_bytes = download_artifact(existing['browser_download_url'])
+            unchanged = hashlib.sha256(remote_bytes).hexdigest() == local_digest
+        if unchanged:
+            print('Learning artifact unchanged; no duplicate release asset')
+            return
+        # The model weights may be identical while its shadow-only diagnostics
+        # (calibration/per-agent reports) have advanced. Replace the same asset
+        # name so Render can refresh the metadata without inventing a new model.
+        api_json('/repos/'+REPO+'/releases/assets/'+str(existing['id']), 'DELETE')
+        print('Replacing learning asset because evaluation metadata changed')
     url = release['upload_url'].split('{')[0]+'?'+urllib.parse.urlencode({'name':name})
     request = urllib.request.Request(url, data=path.read_bytes(), headers={**HEADERS, 'Content-Type':'application/json'}, method='POST')
     with urllib.request.urlopen(request, timeout=60) as response:
