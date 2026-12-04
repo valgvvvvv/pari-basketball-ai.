@@ -2142,7 +2142,7 @@ async function refreshResearchMetrics(){
     const calibration=data.calibration||{};
     const calibrator=data.calibrator||{},split=calibrator.split||{},test=calibrator.test_metrics||{},rawTest=calibrator.raw_test_metrics||{};
     const splitText=' · хронологические матчи train/cal/test: '+Number(split.train_games||0)+'/'+Number(split.calibration_games||0)+'/'+Number(split.test_games||0);
-    const testText=test.games?' · нетронутый test: сырой Brier '+fmt(rawTest.brier)+' → калиброванный '+fmt(test.brier)+'; сырой Log loss '+fmt(rawTest.log_loss)+' → калиброванный '+fmt(test.log_loss):'';
+    const testText=test.games?' · нетронутый test: Brier '+fmt(rawTest.brier)+' → '+fmt(test.brier)+'; Log loss '+fmt(rawTest.log_loss)+' → '+fmt(test.log_loss)+'; ECE '+fmt(rawTest.ece)+' → '+fmt(test.ece)+'; MCE '+fmt(rawTest.mce)+' → '+fmt(test.mce):'';
     if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики по независимо подтверждённым исходам: Brier '+fmt(data.brier_score_multiclass)+' · Log loss '+fmt(data.log_loss_multiclass)+' · ECE '+fmt(calibration.ece)+' · MCE '+fmt(calibration.mce)+' · проверено '+data.scored_forecasts+'/'+data.labeled_forecasts+'. Калибровка выбранного направления: '+curve+'. Калибратор: '+(calibrator.method||'неизвестен')+' ('+(calibrator.status||'не подтверждён')+')'+splitText+testText+'. Калибратор остаётся Shadow и не меняет live-прогнозы.';
   }catch(error){
     if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики пока недоступны: '+error.message;
