@@ -73,6 +73,29 @@ class LiveStatisticsNormalizationTests(unittest.TestCase):
         self.assertIn("possessions", event["statistics_quality"]["missing_metrics"])
         self.assertFalse(event["statistics_quality"]["complete"])
 
+    def test_learning_model_input_audit_matches_strict_five_metric_gate(self):
+        required = ("field_goals_attempted", "free_throws_attempted",
+                    "offensive_rebounds", "turnovers", "team_fouls")
+        observed = server.datetime.now(server.timezone.utc).isoformat()
+        event = {"id":"learning-input-audit", "score":[30,28],
+                 "external_statistics":[
+                    {"name":key,"metric_key":key,"home":3,"away":4,"source":"PARI",
+                     "match_status":"pari_event_id","freshness_status":"fresh",
+                     "observed_at_utc":observed,"score_basis":[30,28],"target":"match"}
+                    for key in required[:4]
+                 ] + [
+                    {"name":"Team fouls","metric_key":"team_fouls","home":2,"away":3,
+                     "source":"PARI","match_status":"pari_event_id","freshness_status":"fresh",
+                     "observed_at_utc":observed,"score_basis":[29,28],"target":"match"}
+                 ]}
+        server._finalize_live_statistics([event])
+        audit = event["statistics_quality"]["learning_model_inputs"]
+        self.assertEqual(audit["required"], list(required))
+        self.assertEqual(audit["eligible_inputs"], list(required[:4]))
+        self.assertEqual(audit["missing_inputs"], ["team_fouls"])
+        self.assertFalse(audit["ready_for_full_profile"])
+        self.assertIn("score_mismatch", audit["excluded_reasons"]["team_fouls"])
+
 
     def test_quarter_score_kind_id_is_not_overwritten_by_shot_statistics(self):
         source = {"subscores": [
