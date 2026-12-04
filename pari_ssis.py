@@ -164,7 +164,11 @@ def parse_statistics(payload, event, observed_at):
             source_url=BASE+'eventStatistic?eventIid='+str(data.get('eventIid'))+'&sysId=21',
             observed_at_utc=observed_at, score_basis=list(event['score']), kind=kind, stage=stage)
         if period is not None:
+            # Explicitly label the observation as period-scoped. The learning
+            # model intentionally rejects unscoped/cumulative match statistics.
             row['period'] = period
+            row['target'] = 'period'
+            row['target_period'] = period
             row['period_score_basis'] = period_basis
         result['periods' if period is not None else 'statistics'].append(row)
     return result
