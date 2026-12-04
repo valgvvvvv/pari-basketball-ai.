@@ -46,31 +46,28 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         for suffix in ('', '-wal', '-shm'):
             Path(str(self.lifecycle_path)+suffix).unlink(missing_ok=True)
 
-    def test_virtual_delivery_policy_covers_all_verified_periods(self):
+    def test_virtual_delivery_policy_is_quarter_only_from_four_to_eight_minutes(self):
         row=card()
-        for elapsed in (0, 1, 239, 240, 480, 599):
+        for elapsed in (240, 480):
             row["signal"]["elapsedSeconds"]=elapsed
             self.assertTrue(signals.notification_policy_allows(row),str(elapsed))
-        row=card(); row["signal"]["elapsedSeconds"]=600
-        self.assertFalse(signals.notification_policy_allows(row))
+        for elapsed in (0, 1, 239, 481, 599, 600):
+            row=card(); row["signal"]["elapsedSeconds"]=elapsed
+            self.assertFalse(signals.notification_policy_allows(row),str(elapsed))
         row=card(); row["signal"].update(period=5)
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["origin"].update(period_count=2,period_length_seconds=1200)
         row["signal"].update(target="half",period=1,periodLengthSeconds=1200,elapsedSeconds=0)
-        self.assertTrue(signals.notification_policy_allows(row))
-        row["signal"].update(period=2,elapsedSeconds=1199)
-        self.assertTrue(signals.notification_policy_allows(row))
-        row["signal"]["elapsedSeconds"]=1200
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["origin"].update(period_count=2,period_length_seconds=1200)
         row["signal"].update(target="quarter",period=1,periodLengthSeconds=1200)
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=3,elapsedSeconds=300)
-        self.assertTrue(signals.notification_policy_allows(row))
+        self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=4,elapsedSeconds=119)
-        self.assertTrue(signals.notification_policy_allows(row))
+        self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["signal"].update(target="match",period=4,elapsedSeconds=120)
-        self.assertTrue(signals.notification_policy_allows(row))
+        self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["origin"]["period_length_seconds"]=720
         row["signal"]["periodLengthSeconds"]=600
         self.assertFalse(signals.notification_policy_allows(row))
@@ -102,7 +99,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card()
         self.assertEqual(len(signals.experimental_cards({"researchCandidates":[row]})),1)
 
-    def test_unvalidated_calculation_fallback_enters_only_as_preliminary(self):
+    def test_unvalidated_calculation_fallback_is_not_sent(self):
         robust = card("A")
         fallback = card("B")
         fallback["signal"].update(direction="ТБ", probability=.58, calculationAvailable=True,
@@ -110,12 +107,10 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
                                   reasonCodes=["context", "calibration", "validation"])
         fallback["calculation_only"] = True
         selected = signals.notification_cards({"researchCandidates":[robust],"calculationCandidates":[fallback]})
-        self.assertEqual([x["event"] for x in selected], ["A", "B"])
-        self.assertTrue(selected[1]["experimental"])
-        self.assertTrue(selected[1]["calculation_only"])
-        self.assertIn("предварительный ориентир", signals.message_for(selected[1]))
-        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_fallback_selected"], 1)
-        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_only_blocked"], 0)
+        self.assertEqual([x["event"] for x in selected], ["A"])
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_selected"], 0)
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["policy"],
+                         "verified_quarter_4_to_8_minutes_only")
 
     def test_unstable_or_low_probability_is_not_selected(self):
         for value in [.64,float("nan"),True,None]:
@@ -124,7 +119,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card(); row["signal"]["robustness"]["directionStable"]=False
         self.assertEqual(signals.experimental_cards({"researchCandidates":[row]}),[])
 
-    def test_calculation_only_candidates_are_forwarded_as_preliminary(self):
+    def test_calculation_only_candidates_are_never_forwarded(self):
         rows=[]
         for event, lines in [("A",[40.5,41.5,42.5]),("B",[45.5,46.5,47.5])]:
             for line, probability in zip(lines,[.70,.73,.68]):
@@ -139,9 +134,8 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         for row in selected:
             row["origin"]={"period_count":4,"period_length_seconds":600}
         fallback=signals.notification_cards({"researchCandidates":[],"calculationCandidates":selected})
-        self.assertEqual(len(fallback), 2)
-        self.assertTrue(all(row["experimental"] and row["calculation_only"] for row in fallback))
-        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_fallback_selected"], 2)
+        self.assertEqual(fallback, [])
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["calculation_selected"], 0)
 
     async def test_delivery_waits_for_checkpoint_restore_after_restart(self):
         row=card()
@@ -174,7 +168,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(call.args and call.args[0]=="SIGNAL_BOT_DELIVERY"
                                  for call in emit.call_args_list))
 
-    async def test_process_queues_calculation_candidate_as_preliminary(self):
+    async def test_process_does_not_queue_calculation_candidate_as_preliminary(self):
         row={"event_id":"1","captured_at_utc":"2026-11-30T07:00:00+00:00",
              "source_event_snapshot":{"id":"1","team1":"Team A","team2":"Team B","period_count":4},
              "prediction":{"score":[50,48],"clock":"04:00"},
@@ -191,10 +185,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules,{"server_detector":detector,"forecast_journal":journal}),patch.object(signals,"deliver",AsyncMock()) as deliver:
             await signals.process(data,{})
         queued=list(signals.PENDING.values())
-        self.assertEqual(len(queued),1)
-        self.assertTrue(queued[0]["experimental"])
-        self.assertTrue(queued[0]["calculation_only"])
-        self.assertIn("предварительный ориентир",signals.message_for(queued[0]))
+        self.assertEqual(queued,[])
         journal.record.assert_called_once()
         deliver.assert_not_awaited()
 

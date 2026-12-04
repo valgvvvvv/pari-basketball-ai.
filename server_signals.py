@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-04-automatic-result-check-v11',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-04-quarter-only-review-gate-v12',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -64,7 +64,7 @@ def notification_mode():
 
 
 def notification_policy_allows(card):
-    """Allow a clearly labeled virtual calculation for every verified live period."""
+    """Allow only verified quarter signals in the agreed 4-8 minute window."""
     signal = card.get('signal') or {}
     target = signal.get('target')
     period = signal.get('period')
@@ -80,18 +80,9 @@ def notification_policy_allows(card):
             not math.isfinite(origin_length) or length != origin_length or
             elapsed < 0 or elapsed >= length):
         return False
-    if target == 'quarter':
-        return (period_count == 4 and length in (600, 720) and
-                isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4)
-    if target == 'half':
-        return (period_count == 2 and length == 1200 and
-                isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 2)
-    if target == 'match':
-        valid_format = ((period_count == 4 and length in (600, 720)) or
-                        (period_count == 2 and length == 1200))
-        return (valid_format and isinstance(period, int) and not isinstance(period, bool)
-                and 1 <= period <= period_count)
-    return False
+    return (target == 'quarter' and period_count == 4 and length in (600, 720) and
+            isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4 and
+            4 * 60 <= elapsed <= 8 * 60)
 
 
 def experimental_cards(result):
@@ -196,54 +187,20 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
-    """Mirror every signal type that the site visibly presents to the user."""
+    """Select only verified quarter signals; never forward preview calculations."""
     if not experimental_enabled():
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
-    selected, seen = [], set()
-    counts = {'priority': 0, 'research': 0, 'calculation': 0}
-
-    def add(card, kind):
-        signal = card.get('signal') or {}
-        identity = (str(card.get('event')), signal.get('target'), signal.get('period'),
-                    signal.get('line'), signal.get('direction'))
-        if identity in seen or not notification_policy_allows(card):
-            return
-        seen.add(identity)
-        selected.append({**card, 'experimental': True,
-                         'calculation_only': kind == 'calculation', 'site_signal_type': kind})
-        counts[kind] += 1
-
-    for card in result.get('cards', []):
-        add(card, 'priority')
-    # The upper site panel shows the first three distinct research matches.
-    research_events = set()
-    for card in result.get('researchCandidates', []):
-        event = str(card.get('event'))
-        if event in research_events or len(research_events) >= 3:
-            continue
-        research_events.add(event)
-        add(card, 'research')
-    # Each match card shows the first calculated direction returned by the
-    # frontend (quarter/half before match). Mirror one preview per event.
-    calculated_events = set()
-    target_order = {'quarter': 0, 'half': 1, 'match': 2}
-    calculations = sorted(result.get('calculationCandidates', []), key=lambda card: (
-        str(card.get('event')), target_order.get((card.get('signal') or {}).get('target'), 9)))
-    for card in calculations:
-        event = str(card.get('event'))
-        if event in calculated_events:
-            continue
-        calculated_events.add(event)
-        add(card, 'calculation')
+    candidates = list(result.get('cards', [])) + list(result.get('researchCandidates', []))
+    selected = experimental_cards({'researchCandidates': candidates})
     STATUS['selection_diagnostics'] = {
-        'mode': 'all_site_signal_types' if selected else 'no_visible_site_signal',
+        **STATUS.get('selection_diagnostics', {}),
+        'mode': 'verified_quarter_only' if selected else 'no_verified_quarter_signal',
         'site_priority_seen': len(result.get('cards', [])),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
-        'priority_selected': counts['priority'], 'research_selected': counts['research'],
-        'calculation_selected': counts['calculation'], 'selected': len(selected),
-        'policy': 'mirror_all_visible_site_signal_types',
+        'calculation_selected': 0, 'selected': len(selected),
+        'policy': 'verified_quarter_4_to_8_minutes_only',
     }
     return selected
 
@@ -605,7 +562,7 @@ def clear_notification_queue(reason):
 
 
 def queue_notifications(data, result=None):
-    """Queue every visible site signal type without duplicate identities."""
+    """Queue only policy-compliant signals that pass the delivery review."""
     import signal_review
     from copy import deepcopy
     cards = data.get('priority_signals') or []
@@ -619,6 +576,8 @@ def queue_notifications(data, result=None):
         review = signal_review.review(card, event)
         decisions.append({'event':str(card['event']), 'target':card['signal']['target'],
                           'period':card['signal']['period'], 'line':card['signal']['line'], **review})
+        if review.get('allow') is not True:
+            continue
         prediction = (event.get('learning') or {}).get('match' if card['signal']['target']=='match' else 'period') or {}
         entry = {k:deepcopy(event.get(k)) for k in ('score','clock','period','period_scores','period_count','period_length_seconds',
                     'period_elapsed_seconds','period_remaining_seconds','match_elapsed_seconds','clock_source','score_source',

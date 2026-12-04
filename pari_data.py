@@ -154,7 +154,8 @@ async def enrich_payload(client, host, payload, known_formats=None):
     source = host+'/sportscast/actrans'
     cached = _METADATA.get(host)
     diagnostics = {'source': 'PARI event card + match centre', 'metadata': 'unavailable',
-                   'detail_events': 0, 'detail_errors': 0, 'format_events': 0}
+                   'detail_events': 0, 'detail_errors': 0, 'format_events': 0,
+                   'match_centre_errors': 0, 'match_centre_timeouts': 0}
     if not cached or now-cached['saved'] > 60:
         try:
             data = await request_json(client, host, '/sportscast/actrans', {'lang': 'multi'}, 3)
@@ -183,6 +184,33 @@ async def enrich_payload(client, host, payload, known_formats=None):
     sem = asyncio.Semaphore(4)
     centres = {}
 
+    async def match_centre(event):
+        """Load the score/statistics stream independently of the slower market card."""
+        info = infos[str(event['id'])]
+        known = (known_formats or {}).get(str(event.get('sportId')), {})
+        known_regular = (known.get('period_count'), known.get('period_length_seconds')) in ((4,600),(4,720),(2,1200))
+        if not (explicit_format(event, info, source) or
+                (known_regular and not (info.get('extra') or {}).get('quarters') and not info.get('format_conflict'))):
+            return
+        broadcasts = info.get('broadcasts', [info])
+        for broadcast in sorted(broadcasts, key=lambda row: not bool((row.get('extra') or {}).get('quarters')))[:2]:
+            if not broadcast.get('code') or not same_event(event, broadcast):
+                continue
+            params = {'foncode': event['id'], 'code': broadcast['code'], 'needextra': 1}
+            try:
+                async with sem:
+                    response = await request_json(client, host, '/sportscast/events', params, 2)
+                live = next((row for row in payload.get('liveEventInfos', [])
+                             if str(row.get('eventId')) == str(event['id'])), {})
+                centre = pari_matchcentre.parse(event, live, broadcast, response,
+                                               host+'/sportscast/events?'+urlencode(params))
+            except Exception:
+                diagnostics['match_centre_errors'] += 1
+                centre = {'statistics': [], 'periods': [], 'diagnostics': {'state': 'request_failed'}}
+            centres[str(event['id'])] = centre
+            if centre['diagnostics']['state'] == 'score_reconciled':
+                break
+
     async def card(event):
         identity = (host, str(event['id']))
         stored = None  # A cached card must never roll a newer list snapshot backwards.
@@ -202,30 +230,16 @@ async def enrich_payload(client, host, payload, known_formats=None):
             diagnostics['detail_events'] += 1
         else:
             diagnostics['detail_errors'] += 1
-        info = infos[str(event['id'])]
-        known = (known_formats or {}).get(str(event.get('sportId')), {})
-        known_regular = (known.get('period_count'), known.get('period_length_seconds')) in ((4,600),(4,720),(2,1200))
-        if (explicit_format(event, info, source) or
-                (known_regular and not (info.get('extra') or {}).get('quarters') and not info.get('format_conflict'))):
-            broadcasts = info.get('broadcasts', [info])
-            for broadcast in sorted(broadcasts, key=lambda row: not bool((row.get('extra') or {}).get('quarters')))[:2]:
-                if not broadcast.get('code') or not same_event(event, broadcast):
-                    continue
-                params = {'foncode': event['id'], 'code': broadcast['code'], 'needextra': 1}
-                try:
-                    async with sem:
-                        response = await request_json(client, host, '/sportscast/events', params, 2)
-                    live = next((row for row in (stored['data'].get('liveEventInfos') or payload.get('liveEventInfos') or [])
-                                 if str(row.get('eventId')) == str(event['id'])), {})
-                    centre = pari_matchcentre.parse(event, live, broadcast, response,
-                                                   host+'/sportscast/events?'+urlencode(params))
-                except Exception:
-                    centre = {'statistics': [], 'periods': [], 'diagnostics': {'state': 'request_failed'}}
-                centres[str(event['id'])] = centre
-                if centre['diagnostics']['state'] == 'score_reconciled':
-                    break
+
+    # Match Centre is the statistics source and must never sit behind a slow
+    # /events/event market-card request. Fetch it for every confirmed fixture
+    # first; detailed cards are only a bounded rotating enhancement afterwards.
     try:
-        await asyncio.wait_for(asyncio.gather(*(card(e) for e in roots[:24])), timeout=7)
+        await asyncio.wait_for(asyncio.gather(*(match_centre(e) for e in roots[:24])), timeout=4)
+    except asyncio.TimeoutError:
+        diagnostics['match_centre_timeouts'] += 1
+    try:
+        await asyncio.wait_for(asyncio.gather(*(card(e) for e in roots[:4])), timeout=3)
     except asyncio.TimeoutError:
         diagnostics['detail_errors'] += 1
     formats = {}

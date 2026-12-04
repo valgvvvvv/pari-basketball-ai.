@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import json
 from pathlib import Path
@@ -160,6 +161,29 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('/sportscast/events',calls)
         centre = payload['pari_match_centres'][str(d['event']['id'])]
         self.assertEqual(centre['diagnostics']['state'],'score_reconciled')
+
+    async def test_slow_market_card_cannot_block_match_centre_statistics(self):
+        d = json.loads(Path(__file__).with_name('pari_women_matchcentre_fixture.json').read_text(encoding='utf8'))
+        payload = {'events':[d['event']], 'liveEventInfos':[d['live']]}
+        centre_loaded = asyncio.Event()
+
+        async def request(client,host,path,params,timeout):
+            if path.endswith('/actrans'):
+                return {'items':[d['metadata']]}
+            if path.endswith('/sportscast/events'):
+                centre_loaded.set()
+                return d['response']
+            if path.endswith('/events/event'):
+                await asyncio.sleep(10)
+            raise RuntimeError('market card unavailable')
+
+        with patch.object(pari_data,'request_json',side_effect=request), \
+             patch.dict(pari_data._METADATA,{},clear=True):
+            await pari_data.enrich_payload(None,'https://line-vk01-w.pb06e2-resources.ru',payload)
+        self.assertTrue(centre_loaded.is_set())
+        centre = payload['pari_match_centres'][str(d['event']['id'])]
+        self.assertEqual(centre['diagnostics']['state'],'score_reconciled')
+        self.assertTrue(centre['statistics'])
 
     async def test_background_keeps_periods_and_history_without_refreshing_timestamp(self):
         d = fixture(); event = d['event']; now = datetime.now(timezone.utc).isoformat()

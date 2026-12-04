@@ -235,7 +235,7 @@ def health():
 @app.get('/api/version')
 def build_version():
     commit=os.environ.get('RENDER_GIT_COMMIT','')
-    return {'version':app.version, 'release':'20261202-honest-confidence-v25',
+    return {'version':app.version, 'release':'20261204-statistics-path-v26',
             'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
             'delivery_version':server_signals.STATUS['delivery_version']}
 
@@ -3774,10 +3774,10 @@ _PARI_LAST_WORKING_HOST = None
 
 def _pari_feed_hosts(preferred=None):
     hosts = [
-        "https://line-lb51-w.pb06e2-resources.com",
-        "https://line-lb01-w.pb06e2-resources.com",
         "https://line-vk01-w.pb06e2-resources.ru",
         "https://line-vk02-w.pb06e2-resources.ru",
+        "https://line-lb51-w.pb06e2-resources.com",
+        "https://line-lb01-w.pb06e2-resources.com",
     ]
     if preferred in hosts:
         hosts.remove(preferred)

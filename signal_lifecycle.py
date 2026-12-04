@@ -257,6 +257,10 @@ def observe(events):
     finally:
         db.close()
     for row in rows():
+        # Result processing is deliberately delayed per immutable forecast,
+        # even when the next-period score is already visible.
+        if now_ts() - row['sent_at'] < 30 * 60:
+            continue
         event = by_id.get(row['payload']['event'])
         if event:
             result = result_for(row, completed_period(row, event) or crossed_threshold(row, event))
