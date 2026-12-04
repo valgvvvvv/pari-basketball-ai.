@@ -182,7 +182,9 @@ async def enrich_payload(client, host, payload, known_formats=None):
     # Oldest first avoids starving matches outside the first page of the feed.
     roots.sort(key=lambda e: _DETAILS.get((host, str(e['id'])), {}).get('saved', 0))
     received = {}
-    sem = asyncio.Semaphore(4)
+    # Independent pools: slow market cards must never occupy the Match Centre slots.
+    centre_sem = asyncio.Semaphore(4)
+    card_sem = asyncio.Semaphore(2)
     centres = {}
 
     async def match_centre(event):
@@ -205,7 +207,7 @@ async def enrich_payload(client, host, payload, known_formats=None):
                 continue
             params = {'foncode': event['id'], 'code': broadcast['code'], 'needextra': 1}
             try:
-                async with sem:
+                async with centre_sem:
                     response = await request_json(client, host, '/sportscast/events', params, 2)
                 live = next((row for row in payload.get('liveEventInfos', [])
                              if str(row.get('eventId')) == str(event['id'])), {})
@@ -226,7 +228,7 @@ async def enrich_payload(client, host, payload, known_formats=None):
         # Market-card metadata changes less frequently than the live scoreboard.
         # Reuse it briefly to avoid repeating four detail requests every poll.
         if not stored or time.monotonic() - stored.get('saved', 0) >= 30:
-            async with sem:
+            async with card_sem:
                 try:
                     detail = await request_json(client, host, '/events/event',
                                     {'eventId': event['id'], 'lang': 'ru', 'scopeMarket': '2300'}, 2)
@@ -242,16 +244,21 @@ async def enrich_payload(client, host, payload, known_formats=None):
         else:
             diagnostics['detail_errors'] += 1
 
-    # Match Centre is the statistics source and must never sit behind a slow
-    # /events/event market-card request. Fetch it for every confirmed fixture
-    # first; detailed cards are only a bounded rotating enhancement afterwards.
-    try:
-        await asyncio.wait_for(asyncio.gather(*(match_centre(e) for e in roots[:24])), timeout=4)
-    except asyncio.TimeoutError:
+    # Run independent enrichment paths concurrently. Each has its own semaphore
+    # and deadline, so a slow market card cannot consume Match Centre capacity.
+    centre_batch = asyncio.wait_for(
+        asyncio.gather(*(match_centre(e) for e in roots[:24])), timeout=4)
+    card_batch = asyncio.wait_for(
+        asyncio.gather(*(card(e) for e in roots[:4])), timeout=3)
+    centre_result, card_result = await asyncio.gather(
+        centre_batch, card_batch, return_exceptions=True)
+    if isinstance(centre_result, asyncio.TimeoutError):
         diagnostics['match_centre_timeouts'] += 1
-    try:
-        await asyncio.wait_for(asyncio.gather(*(card(e) for e in roots[:4])), timeout=3)
-    except asyncio.TimeoutError:
+    elif isinstance(centre_result, BaseException):
+        diagnostics['match_centre_errors'] += 1
+    if isinstance(card_result, asyncio.TimeoutError):
+        diagnostics['detail_errors'] += 1
+    elif isinstance(card_result, BaseException):
         diagnostics['detail_errors'] += 1
     formats = {}
     for event in payload.get('events', []):
@@ -262,11 +269,18 @@ async def enrich_payload(client, host, payload, known_formats=None):
     payload['pari_match_centres'] = centres
     diagnostics['match_centre_events'] = len(centres)
     diagnostics['match_centre_statistics'] = sum(bool(c.get('statistics')) for c in centres.values())
-    # Keep bounded state as finished events disappear from the current feed.
-    live_ids = {str(e.get('id')) for e in payload.get('events', [])}
-    for key in list(_DETAILS):
-        if key[0] == host and key[1] not in live_ids:
-            _DETAILS.pop(key, None)
+    # Evict snapshots as soon as their fixtures leave LIVE. Both caches are
+    # bounded as a second guard against long-running workers accumulating memory.
+    live_ids = {str(e.get('id')) for e in payload.get('events', [])
+                if e.get('level') == 1 and e.get('place') == 'live'}
+    for cache in (_DETAILS, _CENTRES):
+        for key in list(cache):
+            if key[0] == host and key[1] not in live_ids:
+                cache.pop(key, None)
+        if len(cache) > 128:
+            oldest = sorted(cache, key=lambda key: cache[key].get('saved', 0))
+            for key in oldest[:len(cache) - 128]:
+                cache.pop(key, None)
     return formats, received, diagnostics
 
 
