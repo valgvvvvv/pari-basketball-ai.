@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import learning_model as model
+import agent_council
 from runtime_logging import emit_diagnostic
 
 ROOT = Path(__file__).resolve().parent
@@ -245,8 +246,9 @@ def predict(event, target, checked):
     return result
 
 
-def observe(event, checked, predictions):
-    """Keep a frozen prediction once per clock-minute, including nonselected games."""
+def observe(event, checked, predictions, councils=None):
+    """Keep a frozen prediction and its shadow-council review once per clock-minute."""
+    councils = councils or {}
     fmt = model.cohort(event)
     if not fmt:
         return
@@ -264,6 +266,8 @@ def observe(event, checked, predictions):
             # and the same historical report on every minute of every game.
             frozen = {k:p[k] for k in ('status','target','calibrated','priority','model_version','center','expected_remaining',
                       'interval80','profile','cohort','state','baseline_center','market_prediction','model_scope') if k in p}
+            if target in councils:
+                frozen['agent_council'] = councils[target]
             row = dict(event_id=str(event['id']), captured_at=checked, period=event['period'], target=target,
                        origin=origin, prediction=frozen)
             key = ':'.join([str(event['id']), target, str(event['period']), str(int(p['state']['period_elapsed']//60)), p['model_version']])
@@ -285,8 +289,10 @@ def attach(data, histories):
         try:
             e = {**event, 'recent_snapshots': histories.get(str(event.get('id')), [])}
             predictions = {t: predict(e, t, data.get('checked_at_utc')) for t in ('match', 'period')}
+            councils = {t: agent_council.evaluate(e, t, predictions[t]) for t in ('match', 'period')}
             event['learning'] = predictions
-            observe(e, data.get('checked_at_utc'), predictions)
+            event['agent_council'] = councils
+            observe(e, data.get('checked_at_utc'), predictions, councils)
         except (OSError, sqlite3.Error):
             # Isolate storage failure from the live feed, but never silently claim capture.
             event['learning'] = {t: dict(status='waiting', reason='Хранилище обучения недоступно', priority=False, calibrated=False) for t in ('match', 'period')}
