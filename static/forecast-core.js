@@ -378,19 +378,9 @@
     let ids=old.ids.filter(id=>byId.has(id)).concat(fresh);
     const position=new Map(ids.map((id,i)=>[id,i]));
     ids.sort((a,b)=>(items[a].formatOrder??0)-(items[b].formatOrder??0)||items[a].tier-items[b].tier||position.get(a)-position.get(b));
-    const due=!old.ids.length||nowMs-old.lastReorderAt>=45000;
-    if(due||fresh.length){
-      // Stable insertion: small probability changes preserve previous order.
-      for(let i=1;i<ids.length;i++){
-        if(!due&&!fresh.includes(ids[i]))continue;
-        let j=i;
-        while(j>0&&(items[ids[j]].formatOrder??0)===(items[ids[j-1]].formatOrder??0)&&items[ids[j]].tier===items[ids[j-1]].tier&&
-          (byId.get(ids[j]).probability??-1)-(byId.get(ids[j-1]).probability??-1)>=.05){
-          [ids[j-1],ids[j]]=[ids[j],ids[j-1]];j--;
-        }
-      }
-    }
-    return {ids,items,lastReorderAt:due?nowMs:old.lastReorderAt};
+    // Rank only by format and readiness tier. Keep previous order within
+    // a tier; model probabilities are uncalibrated and must not reshuffle cards.
+    return {ids,items,lastReorderAt:nowMs};
   }
   function selectPrioritySignals(input){return evaluateSignals(input).filter(x=>x.priority===true);}
   function selectCalculatedDirections(evaluations){
