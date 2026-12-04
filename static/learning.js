@@ -36,7 +36,7 @@
       }).join('');
       return '<details><summary>Раунд '+Number(r.number)+'. '+esc(r.name)+' — '+esc(r.summary||'')+'</summary><ul>'+items+'</ul></details>';
     }).join('');
-    const history=(c.history||[]).slice(-6).map(h=>'<li>'+esc(h.at||'')+' · '+esc(h.decision||'')+' · '+esc(h.reason||'')+(h.score?' · счёт '+h.score.join(':'):'')+(h.clock?' · '+esc(h.clock):'')+'</li>').join('');
+    const history=(c.history||[]).slice(-12).map(h=>'<li>'+esc(h.at||'')+' · '+esc(h.decision||'')+' · '+esc(h.reason||'')+(h.score?' · счёт '+h.score.join(':'):'')+(h.clock?' · '+esc(h.clock):'')+'</li>').join('');
     return '<section class="agent-council"><h3>Совет агентов · '+targetLabel+'</h3>'+
       '<p><b>'+esc(c.decision_label||'Ожидаем анализ')+'</b> · 19 специалистов + главный координатор</p>'+
       '<p>За: '+Number(votes.support||0)+' · против: '+Number(votes.challenge||0)+' · воздержались: '+Number(votes.abstain||0)+
