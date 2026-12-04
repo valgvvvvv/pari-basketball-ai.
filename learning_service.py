@@ -427,6 +427,7 @@ def status():
                 cohorts={k: {f: m[f] for f in ('profile', 'train_games', 'calibration_games', 'report', 'evidence', 'trained_through')} for k, m in a['models'].items()},
                 last_update=LAST_UPDATE, update_error=UPDATE_ERROR,
                 collection=a.get('collection', {}), prospective_report=a.get('prospective_report', []),
+                agent_accuracy=a.get('agent_accuracy', {}),
                 learning='Переобучение в GitHub Actions; проверка исходов по двум источникам. Новые версии остаются Shadow.',
                 agent_council={'specialists': 19, 'coordinator': 1, 'rounds': 4,
                     'recalculation_seconds': 30, 'mode': 'shadow',
