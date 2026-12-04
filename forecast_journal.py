@@ -190,19 +190,209 @@ def reconcile_lifecycle(records, limit=200):
     return reconcile(records, limit=limit)
 
 
+def _sigmoid(value):
+    value = max(-35.0, min(35.0, float(value)))
+    return 1.0 / (1.0 + math.exp(-value))
+
+
+def _logit(probability):
+    p = min(1.0 - 1e-6, max(1e-6, float(probability)))
+    return math.log(p / (1.0 - p))
+
+
+def _fit_platt(samples):
+    if len(samples) < 30 or len({row[1] for row in samples}) < 2:
+        return None
+    xs = [_logit(row[0]) for row in samples]
+    ys = [row[1] for row in samples]
+    intercept, slope = 0.0, 1.0
+    for _ in range(100):
+        g0 = g1 = h00 = h01 = h11 = 0.0
+        for x, y in zip(xs, ys):
+            p = _sigmoid(intercept + slope * x)
+            w = max(1e-6, p * (1.0 - p))
+            error = p - y
+            g0 += error
+            g1 += error * x
+            h00 += w
+            h01 += w * x
+            h11 += w * x * x
+        # A small fixed slope penalty prevents unstable fits on near-separated samples.
+        g1 += 1e-3 * (slope - 1.0)
+        h11 += 1e-3
+        determinant = h00 * h11 - h01 * h01
+        if determinant <= 1e-12:
+            return None
+        delta0 = (g0 * h11 - g1 * h01) / determinant
+        delta1 = (g1 * h00 - g0 * h01) / determinant
+        intercept -= delta0
+        slope -= delta1
+        if max(abs(delta0), abs(delta1)) < 1e-7:
+            break
+    if not math.isfinite(intercept) or not math.isfinite(slope):
+        return None
+    return {"intercept": intercept, "slope": slope}
+
+
+def _fit_isotonic(samples):
+    if len(samples) < 100 or len({row[1] for row in samples}) < 2:
+        return None
+    blocks = []
+    for probability, outcome in sorted(samples, key=lambda row: row[0]):
+        blocks.append({"xs": [probability], "ys": [outcome]})
+        while len(blocks) >= 2:
+            left, right = blocks[-2], blocks[-1]
+            left_mean = sum(left["ys"]) / len(left["ys"])
+            right_mean = sum(right["ys"]) / len(right["ys"])
+            if left_mean <= right_mean:
+                break
+            blocks[-2:] = [{
+                "xs": left["xs"] + right["xs"],
+                "ys": left["ys"] + right["ys"],
+            }]
+    return [{"upper": max(block["xs"]), "value": sum(block["ys"]) / len(block["ys"])}
+            for block in blocks]
+
+
+def _apply_calibrator(kind, parameters, probability):
+    if kind == "platt":
+        return _sigmoid(parameters["intercept"] + parameters["slope"] * _logit(probability))
+    if kind == "isotonic":
+        for block in parameters:
+            if probability <= block["upper"]:
+                return block["value"]
+        return parameters[-1]["value"]
+    return probability
+
+
+def _binary_scores(samples, kind=None, parameters=None):
+    if not samples:
+        return None
+    eps = 1e-15
+    bins = [dict(count=0, predicted=0.0, observed=0.0) for _ in range(10)]
+    brier, logloss = [], []
+    for raw, outcome in samples:
+        p = _apply_calibrator(kind, parameters, raw) if kind else raw
+        p = min(1.0 - eps, max(eps, p))
+        brier.append((p - outcome) ** 2)
+        logloss.append(-(outcome * math.log(p) + (1.0 - outcome) * math.log(1.0 - p)))
+        bucket = min(9, int(p * 10))
+        bins[bucket]["count"] += 1
+        bins[bucket]["predicted"] += p
+        bins[bucket]["observed"] += outcome
+    populated = [b for b in bins if b["count"]]
+    ece = sum(b["count"] * abs(b["predicted"] / b["count"] - b["observed"] / b["count"])
+              for b in populated) / len(samples)
+    return {
+        "games": len(samples),
+        "brier": sum(brier) / len(brier),
+        "log_loss": sum(logloss) / len(logloss),
+        "ece": ece,
+        "mce": max(abs(b["predicted"] / b["count"] - b["observed"] / b["count"]) for b in populated),
+    }
+
+
+def _chronological_calibrator(rows):
+    """Fit on middle whole-game partition and score only on later untouched games."""
+    samples, seen = [], set()
+    for event_id, captured_at, payload, actual, _final_payload in rows:
+        event_id = str(event_id)
+        if event_id in seen:
+            continue
+        seen.add(event_id)  # First frozen checkpoint per game; later wins cannot replace it.
+        try:
+            decision = json.loads(payload)["decision"]
+            line = float(decision["line"])
+            over, under, push = (float(decision[key]) for key in ("pOver", "pUnder", "pPush"))
+            if not all(math.isfinite(x) and 0 <= x <= 1 for x in (over, under, push)) or abs(over + under + push - 1) > 0.02:
+                continue
+            if actual == line or over + under <= 0:
+                continue
+            confidence = max(over, under) / (over + under)
+            correct = 1.0 if ((over >= under) == (actual > line)) else 0.0
+            samples.append({"event_id": event_id, "captured_at": captured_at,
+                            "confidence": confidence, "correct": correct})
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    samples.sort(key=lambda row: (row["captured_at"], row["event_id"]))
+    n = len(samples)
+    train_n, calibration_n = int(n * 0.60), int(n * 0.20)
+    train = samples[:train_n]
+    calibration = samples[train_n:train_n + calibration_n]
+    test = samples[train_n + calibration_n:]
+    split = {
+        "method": "whole-game chronological 60/20/20",
+        "train_games": len(train),
+        "calibration_games": len(calibration),
+        "test_games": len(test),
+        "train_game_ids": [x["event_id"] for x in train],
+        "calibration_game_ids": [x["event_id"] for x in calibration],
+        "test_game_ids": [x["event_id"] for x in test],
+    }
+    raw_test = [(x["confidence"], x["correct"]) for x in test]
+    base = {
+        "method": "none",
+        "status": "not_fitted_insufficient_independent_games",
+        "reason": "Нужны минимум 30 целых матчей в калибровочной части и 30 более поздних матчей для теста.",
+        "production_eligible": False,
+        "split": split,
+        "raw_test_metrics": _binary_scores(raw_test),
+        "methods": {},
+    }
+    if len(calibration) < 30 or len(test) < 30 or len({x["correct"] for x in calibration}) < 2:
+        return base
+
+    cal_samples = [(x["confidence"], x["correct"]) for x in calibration]
+    methods = {}
+    platt = _fit_platt(cal_samples)
+    if platt:
+        methods["platt"] = {
+            "parameters": platt,
+            "test_metrics": _binary_scores(raw_test, "platt", platt),
+        }
+    isotonic = _fit_isotonic(cal_samples)
+    if isotonic:
+        methods["isotonic"] = {
+            "parameters": isotonic,
+            "test_metrics": _binary_scores(raw_test, "isotonic", isotonic),
+        }
+    # Method selection is predeclared by calibration-sample size, never by test performance.
+    selected = "isotonic" if "isotonic" in methods else "platt" if "platt" in methods else None
+    if not selected:
+        base["reason"] = "Калибровочная выборка не содержит достаточного разнообразия исходов для устойчивой подгонки."
+        return base
+    base.update({
+        "method": selected,
+        "status": "fitted_shadow_only",
+        "reason": "Калибратор обучен только на средней хронологической части и оценён на более поздних матчах; к live-прогнозам не применяется.",
+        "calibration_class_counts": {
+            "correct": sum(x["correct"] == 1 for x in calibration),
+            "incorrect": sum(x["correct"] == 0 for x in calibration),
+        },
+        "test_class_counts": {
+            "correct": sum(x["correct"] == 1 for x in test),
+            "incorrect": sum(x["correct"] == 0 for x in test),
+        },
+        "test_metrics": methods[selected]["test_metrics"],
+        "methods": methods,
+        "production_eligible": False,
+    })
+    return base
+
+
 def metrics():
     """Proper scoring rules from independently labeled forecasts; pushes are not directional wins."""
     db = connect()
     try:
         rows = db.execute(
-            'SELECT f.payload,l.actual,l.payload FROM forecasts f JOIN labels l ON l.forecast_id=f.id'
+            'SELECT f.event_id,f.captured_at,f.payload,l.actual,l.payload FROM forecasts f JOIN labels l ON l.forecast_id=f.id ORDER BY f.captured_at,f.id'
         ).fetchall()
     finally:
         db.close()
     brier, logloss, calibration = [], [], [dict(lower=i/10, upper=(i+1)/10, count=0, predicted_sum=0.0, observed_sum=0.0) for i in range(10)]
     skipped = 0
     eps = 1e-15
-    for payload, actual, final_payload in rows:
+    for _event_id, _captured_at, payload, actual, final_payload in rows:
         try:
             decision = json.loads(payload)['decision']
             line = float(decision['line'])
@@ -234,14 +424,14 @@ def metrics():
     total = sum(b['count'] for b in populated)
     ece = sum(b['count']*b['absolute_error'] for b in populated)/total if total else None
     mce = max((b['absolute_error'] for b in populated), default=None)
+    calibrator = _chronological_calibrator(rows)
     return {'labeled_forecasts': len(rows), 'scored_forecasts': len(brier), 'skipped_invalid_probabilities': skipped,
             'brier_score_multiclass': sum(brier)/len(brier) if brier else None,
             'log_loss_multiclass': sum(logloss)/len(logloss) if logloss else None,
             'calibration': {'basis': 'selected-side confidence; pushes excluded',
                 'ece': ece, 'mce': mce, 'populated_bins': len(populated), 'bins': bins},
-            'calibrator': {'method': 'none', 'status': 'not_fitted',
-                'reason': 'No independently separated calibration artifact; raw probabilities are not transformed'},
-            'note': 'ECE/MCE are descriptive only and are not a fitted calibrator. Metrics describe independently labeled forecasts only.'}
+            'calibrator': calibrator,
+            'note': 'Multiclass scores cover all independently labeled checkpoints. Directional calibration uses the first frozen checkpoint per whole game, a chronological 60/20/20 split, and remains shadow-only.'}
 
 
 def status():
