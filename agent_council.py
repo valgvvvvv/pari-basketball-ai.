@@ -33,6 +33,7 @@ SPECIALISTS = (
 )
 COORDINATOR = ("coordinator", "Главный координатор", "coordination")
 _HISTORY = {}
+_COUNTS = {}
 _MAX_HISTORY = 12
 
 
@@ -418,14 +419,17 @@ def evaluate(event, target, prediction, now=None):
     }
 
     if changed:
+        _COUNTS[key] = _COUNTS.get(key, 0) + 1
         history.append({"fingerprint": fingerprint, "inputs": current,
                         "at": record["recalculated_at_utc"], "decision": decision, "votes": votes,
                         "reason": record["recalculation_reason"], "score": event.get("score"),
                         "period": event.get("period"), "clock": event.get("clock")})
         del history[:-_MAX_HISTORY]
         while len(_HISTORY) > 500:
-            _HISTORY.pop(next(iter(_HISTORY)))
-    record["recalculation_count"] = len(history)
+            oldest = next(iter(_HISTORY))
+            _HISTORY.pop(oldest)
+            _COUNTS.pop(oldest, None)
+    record["recalculation_count"] = _COUNTS.get(key, 0)
     record["history"] = [
         {k: item.get(k) for k in ("at", "decision", "votes", "reason", "score", "period", "clock")}
         for item in history[-6:]
