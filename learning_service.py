@@ -289,7 +289,21 @@ def attach(data, histories):
         try:
             e = {**event, 'recent_snapshots': histories.get(str(event.get('id')), [])}
             predictions = {t: predict(e, t, data.get('checked_at_utc')) for t in ('match', 'period')}
-            councils = {t: agent_council.evaluate(e, t, predictions[t]) for t in ('match', 'period')}
+            councils = {}
+            for target in ('match', 'period'):
+                try:
+                    councils[target] = agent_council.evaluate(e, target, predictions[target])
+                except Exception as exc:
+                    # Optional shadow research must never break the primary LIVE feed.
+                    councils[target] = {
+                        'agent_count': 20, 'specialist_count': 19,
+                        'decision': 'council_unavailable', 'decision_label': 'Совет временно недоступен',
+                        'votes': {'support': 0, 'challenge': 0, 'abstain': 19},
+                        'production_eligible': False, 'automatic_priority_enabled': False,
+                        'telegram_impact': False, 'forecast_mutation': False,
+                        'engine_disclosure': 'Ошибка теневого совета: ' + type(exc).__name__,
+                        'history': [], 'rounds': [], 'agents': [],
+                    }
             event['learning'] = predictions
             event['agent_council'] = councils
             observe(e, data.get('checked_at_utc'), predictions, councils)
@@ -326,6 +340,11 @@ def status():
                 last_update=LAST_UPDATE, update_error=UPDATE_ERROR,
                 collection=a.get('collection', {}), prospective_report=a.get('prospective_report', []),
                 learning='Переобучение в GitHub Actions; проверка исходов по двум источникам. Новые версии остаются Shadow.',
+                agent_council={'specialists': 19, 'coordinator': 1, 'rounds': 4,
+                    'recalculation_seconds': 30, 'mode': 'shadow',
+                    'engine': 'deterministic_shadow_specialists',
+                    'production_eligible': False, 'telegram_impact': False,
+                    'disclosure': '19 алгоритмических специалистов и координатор; отдельные LLM/API-вызовы не подключены.'},
                 storage='Локальный кэш временный; продолжение обучения хранится в артефактах GitHub Actions',
                 limitation='Историческая реконструкция не подтверждает доступность всех данных в лайве; калиброванная вероятность и прибыль не заявляются')
 
