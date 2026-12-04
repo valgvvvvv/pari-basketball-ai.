@@ -432,6 +432,6 @@ def evaluate(event, target, prediction, now=None):
     record["recalculation_count"] = _COUNTS.get(key, 0)
     record["history"] = [
         {k: item.get(k) for k in ("at", "decision", "votes", "reason", "score", "period", "clock")}
-        for item in history[-6:]
+        for item in history[-12:]
     ]
     return record
