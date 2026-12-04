@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-04-quarter-only-review-gate-v12',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-04-two-tier-quarter-notifications-v13',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -319,7 +319,7 @@ def audit_delivery(card, state, message_id=None):
     import forecast_journal
     forecast_journal.record_notification(card['forecast_id'], state, message_id,
         notification_text=message_for(card) if state == 'sent' else None,
-        notification_card={k: card.get(k) for k in ('event', 'teams', 'signal', 'origin', 'update', 'entry_state', 'delivery_review')} if state == 'sent' else None)
+        notification_card={k: card.get(k) for k in ('event', 'teams', 'signal', 'origin', 'update', 'entry_state', 'delivery_review', 'calculation_only')} if state == 'sent' else None)
 
 
 async def telegram(method, **payload):
