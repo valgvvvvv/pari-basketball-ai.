@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 import unittest
 from contextlib import closing
 from unittest.mock import patch
@@ -118,7 +119,51 @@ class JournalTests(unittest.TestCase):
         self.assertAlmostEqual(populated[0]['observed_frequency'], 1.0)
         self.assertAlmostEqual(report['calibration']['ece'], 0.3)
         self.assertAlmostEqual(report['calibration']['mce'], 0.3)
-        self.assertEqual(report['calibrator']['status'], 'not_fitted')
+        self.assertEqual(report['calibrator']['status'], 'not_fitted_insufficient_independent_games')
+
+    def test_isotonic_and_platt_are_fit_on_middle_games_and_scored_on_later_games(self):
+        rows = []
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        for i in range(600):
+            row = copy.deepcopy(self.row)
+            event_id = f'calibration-{i:04d}'
+            row.update(event_id=event_id, snapshot_id=f'snapshot-{i:04d}',
+                       captured_at_utc=(start + timedelta(days=i)).isoformat().replace('+00:00', 'Z'))
+            confidence = (0.60, 0.70, 0.80)[i % 3]
+            direction_over = i % 2 == 0
+            row['decision'].update(
+                pOver=confidence if direction_over else 1-confidence,
+                pUnder=1-confidence if direction_over else confidence,
+                pPush=0.0,
+                probability=confidence,
+                direction='ТБ' if direction_over else 'ТМ',
+            )
+            rows.append(row)
+        identities = journal.record(rows, 'calibration-source')
+        for i, identity in enumerate(identities):
+            direction_over = i % 2 == 0
+            correct = (i // 2) % 2 == 0
+            actual_over = direction_over if correct else not direction_over
+            actual = 170 if actual_over else 160
+            journal.confirm(identity, {
+                **self.final, 'event_id': f'calibration-{i:04d}',
+                'regulation_total': actual, 'total_with_overtime': actual,
+            })
+
+        report = journal.metrics()
+        calibrator = report['calibrator']
+        self.assertEqual(calibrator['status'], 'fitted_shadow_only')
+        self.assertEqual(calibrator['method'], 'isotonic')
+        self.assertIn('platt', calibrator['methods'])
+        self.assertIn('isotonic', calibrator['methods'])
+        split = calibrator['split']
+        train, calibration, test = (set(split[k+'_game_ids']) for k in ('train', 'calibration', 'test'))
+        self.assertFalse(train & calibration)
+        self.assertFalse(train & test)
+        self.assertFalse(calibration & test)
+        self.assertEqual((len(train), len(calibration), len(test)), (360, 120, 120))
+        self.assertEqual(calibrator['test_metrics']['games'], 120)
+        self.assertFalse(calibrator['production_eligible'])
 
     def test_model_versions_are_not_pooled(self):
         self.save()
