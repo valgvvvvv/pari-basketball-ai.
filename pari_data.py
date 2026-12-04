@@ -226,7 +226,7 @@ async def enrich_payload(client, host, payload, known_formats=None):
         identity = (host, str(event['id']))
         stored = _DETAILS.get(identity)
         # Market-card metadata changes less frequently than the live scoreboard.
-        # Reuse it briefly to avoid repeating four detail requests every poll.
+        # Reuse it briefly; the rotating batch below covers up to 24 live fixtures.
         if not stored or time.monotonic() - stored.get('saved', 0) >= 30:
             async with card_sem:
                 try:
@@ -249,7 +249,7 @@ async def enrich_payload(client, host, payload, known_formats=None):
     centre_batch = asyncio.wait_for(
         asyncio.gather(*(match_centre(e) for e in roots[:24])), timeout=4)
     card_batch = asyncio.wait_for(
-        asyncio.gather(*(card(e) for e in roots[:4])), timeout=3)
+        asyncio.gather(*(card(e) for e in roots[:24])), timeout=3)
     centre_result, card_result = await asyncio.gather(
         centre_batch, card_batch, return_exceptions=True)
     if isinstance(centre_result, asyncio.TimeoutError):
