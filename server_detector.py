@@ -3,6 +3,7 @@ import json
 import hashlib
 from functools import lru_cache
 from pathlib import Path
+import threading
 
 ROOT = Path(__file__).resolve().parent
 BOUNDARY = 'let userScrollIntentVersion = 0;'
@@ -119,11 +120,46 @@ def source_bundle():
     return BOOTSTRAP + (ROOT / 'static' / 'forecast-core.js').read_text(encoding='utf-8') + '\n' + source.split(BOUNDARY)[0] + '\n' + CALCULATE
 
 
+_ENGINE_LOCK = threading.Lock()
+_ENGINE_CONTEXT = None
+_ENGINE = None
+_ENGINE_SOURCE_SHA256 = None
+
+
+def _close_engine():
+    global _ENGINE_CONTEXT, _ENGINE, _ENGINE_SOURCE_SHA256
+    if _ENGINE_CONTEXT is not None:
+        try:
+            _ENGINE_CONTEXT.__exit__(None, None, None)
+        except Exception:
+            pass
+    _ENGINE_CONTEXT = None
+    _ENGINE = None
+    _ENGINE_SOURCE_SHA256 = None
+
+
 def calculate(data):
     from py_mini_racer import mini_racer
-    # Create the engine in a worker thread, with no Python callbacks or network.
-    with mini_racer() as engine:
-        engine.eval(source_bundle(), timeout_sec=5)
-        result = json.loads(engine.eval('JSON.stringify(serverPriorityCards(' + json.dumps(data, ensure_ascii=False) + '))', timeout_sec=20))
-        result['model_source_sha256'] = hashlib.sha256(source_bundle().encode()).hexdigest()
+    global _ENGINE_CONTEXT, _ENGINE, _ENGINE_SOURCE_SHA256
+    bundle = source_bundle()
+    source_hash = hashlib.sha256(bundle.encode()).hexdigest()
+    # V8 compilation is expensive on Render Free. The detector is already
+    # serialized by the refresh lock, and this lock also makes direct callers
+    # safe, so one isolate can serve every immutable snapshot in the process.
+    with _ENGINE_LOCK:
+        if _ENGINE is None or _ENGINE_SOURCE_SHA256 != source_hash:
+            _close_engine()
+            _ENGINE_CONTEXT = mini_racer()
+            _ENGINE = _ENGINE_CONTEXT.__enter__()
+            _ENGINE.eval(bundle, timeout_sec=10)
+            _ENGINE_SOURCE_SHA256 = source_hash
+        try:
+            payload = 'JSON.stringify(serverPriorityCards(' + json.dumps(data, ensure_ascii=False) + '))'
+            result = json.loads(_ENGINE.eval(payload, timeout_sec=30))
+        except Exception:
+            # A poisoned isolate must not break later LIVE cycles. Recreate it
+            # once on the next snapshot; the current error remains visible.
+            _close_engine()
+            raise
+        result['model_source_sha256'] = source_hash
         return result
