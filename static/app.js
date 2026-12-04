@@ -1541,6 +1541,12 @@ function unifiedToolsPanelHtml(ev,matchData,quarterData,matchForecast,quarterFor
     const labels={field_goals_attempted:"попытки с игры",free_throws_attempted:"попытки штрафных",offensive_rebounds:"подборы в нападении",turnovers:"потери"};
     critical.push("Для модели владений ещё нужны: "+possessionMissing.map(k=>labels[k]||k).join(", ")+". Общий счёт не заменяет эти показатели.");
   }
+  const learningInputs=ev?.statistics_quality?.learning_model_inputs;
+  if(learningInputs){
+    const names={field_goals_attempted:"попытки с игры",free_throws_attempted:"попытки штрафных",offensive_rebounds:"подборы в нападении",turnovers:"потери",team_fouls:"командные фолы"};
+    const missing=(learningInputs.missing_inputs||[]).map(k=>names[k]||k);
+    critical.push("Обучаемая модель: подтверждено "+(learningInputs.eligible_inputs||[]).length+"/"+(learningInputs.required||[]).length+" входных показателей"+(missing.length?"; не хватает: "+missing.join(", "):"; все пять входов пригодны")+". Это готовность данных, не гарантия выбора полного профиля.");
+  }
   if(ev?.statistics_quality?.conflicts?.length)critical.push("Обнаружены расхождения статистических источников: "+ev.statistics_quality.conflicts.length+".");
   const warningsHtml=critical.length?'<div class="live-critical-warnings"><b>Ограничения</b><ul>'+critical.map(x=>'<li>'+escapeHtml(x)+'</li>').join("")+'</ul></div>':"";
   const row=t=>'<tr><td data-label="Инструмент"><b>'+escapeHtml(t.name)+'</b><small>'+escapeHtml(t.id)+'</small></td><td data-label="Статус / роль">'+escapeHtml(t.status)+'<small>'+escapeHtml(t.role)+'</small></td><td data-label="Матч">'+escapeHtml(t.match)+'</td><td data-label="Период">'+escapeHtml(t.quarter)+'</td></tr>';
