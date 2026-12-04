@@ -159,15 +159,19 @@ def final_evidence(row, result, primary):
 
 async def check_finals():
     global _CURSOR
-    records = [r for r in life.rows() if (not r.get('result') or
-        r['result'].get('evidence', {}).get('basis') == 'primary_completed_period')
-        and 0 <= life.now_ts()-r['sent_at'] < 7*86400]
+    all_pending = [r for r in life.rows() if (not r.get('result') or
+        r['result'].get('evidence', {}).get('basis') == 'primary_completed_period')]
+    records = [r for r in all_pending if 0 <= life.now_ts()-r['sent_at'] < 30*86400]
+    diagnostics = {'pending_total': len(all_pending), 'eligible_30d': len(records),
+                   'older_than_30d': len(all_pending)-len(records), 'primary_settled': 0,
+                   'secondary_settled': 0, 'queried_events': 0}
     if not records:
-        return
+        return diagnostics
     state = life.export_state()
     async with httpx.AsyncClient(timeout=6, follow_redirects=True) as client:
         ids = list(dict.fromkeys(r['payload']['event'] for r in records))
         chosen = (ids+ids)[_CURSOR:_CURSOR+min(12, len(ids))]
+        diagnostics['queried_events'] = len(chosen)
         _CURSOR = (_CURSOR+len(chosen)) % len(ids)
         semaphore = asyncio.Semaphore(4)
         async def load_primary(identity):
@@ -190,11 +194,13 @@ async def check_finals():
                 'https://line-vk01-w.pb06e2-resources.ru/events/event?eventId='+identity+'&lang=ru&scopeMarket=2300')
             if evidence:
                 life.save_result(row['id'], life.result_for(row, evidence))
+                diagnostics['primary_settled'] += 1
             else:
                 remaining.append(row)
         records = remaining
         if not records:
-            return
+            diagnostics['pending_after'] = sum(not r.get('result') for r in life.rows())
+            return diagnostics
         dates = set()
         for row in records:
             value = row['payload'].get('origin', {}).get('start_time')
@@ -217,4 +223,7 @@ async def check_finals():
                 evidence = final_evidence(row, final, state.get('evidence', {}).get(row['payload']['event']))
                 if evidence:
                     life.save_result(row['id'], life.result_for(row, evidence))
+                    diagnostics['secondary_settled'] += 1
                     break
+    diagnostics['pending_after'] = sum(not r.get('result') for r in life.rows())
+    return diagnostics

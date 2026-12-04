@@ -45,7 +45,8 @@ def verified_state(row):
     signal = row['payload']['signal']
     score, total = result.get('score'), result.get('total')
     evidence = result.get('evidence') or {}
-    allowed = {'primary_explicit_finished_protocol', 'final_protocol_corroborated_by_primary', 'primary_completed_period'}
+    allowed = {'primary_explicit_finished_protocol', 'final_protocol_corroborated_by_primary',
+               'primary_completed_period', 'primary_threshold_crossed'}
     if (evidence.get('basis') not in allowed or result.get('target') != signal['target'] or
             result.get('period') != signal.get('period') or result.get('line') != signal['line'] or
             not isinstance(score, list) or len(score) != 2 or

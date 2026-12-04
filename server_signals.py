@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-03-all-site-signal-types-v10',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-04-automatic-result-check-v11',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -705,7 +705,7 @@ async def results_once():
     # Slow external final-result lookups must not hold the Telegram edit/send
     # lock. Only rendering and editing shared match messages are serialized.
     async with FINAL_CHECK_LOCK:
-        await signal_results.check_finals()
+        STATUS['final_check_diagnostics'] = await signal_results.check_finals() or {}
     records = await asyncio.to_thread(lifecycle.rows)
     try:
         import forecast_journal

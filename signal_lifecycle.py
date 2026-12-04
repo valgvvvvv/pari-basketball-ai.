@@ -154,6 +154,47 @@ def completed_period(row, event):
             'observed_at': event.get('feed_checked_at_utc'), 'basis': 'primary_completed_period'}
 
 
+def crossed_threshold(row, event):
+    """Settle a monotonic basketball total once the live score is above its line."""
+    p, s = row['payload'], row['payload']['signal']
+    if str(event.get('id')) != p['event']:
+        return None
+    try:
+        observed = stamp(event.get('feed_checked_at_utc'))
+        if not 0 <= now_ts()-observed <= 90 or observed < row['sent_at']-5:
+            return None
+    except (ValueError, TypeError):
+        return None
+    o = p.get('origin', {})
+    if any(o.get(k) and o[k] != event.get(k) for k in ('team1', 'team2')):
+        return None
+    count, current = event.get('period_count'), event.get('period')
+    periods, score = event.get('period_scores'), event.get('score')
+    if (count not in (2, 4) or not isinstance(current, int) or not 1 <= current <= count
+            or not checked_pair(score) or not isinstance(periods, list) or len(periods) < current
+            or not all(checked_pair(q) for q in periods[:current])
+            or event.get('period_score_conflicts') or event.get('score_conflict')
+            or [sum(q[j] for q in periods[:current]) for j in (0, 1)] != score):
+        return None
+    if s['target'] == 'match':
+        target_score = score
+    else:
+        number = s.get('period')
+        expected = 2 if s['target'] == 'half' else 4
+        if count != expected or not isinstance(number, int) or current != number:
+            return None
+        target_score = periods[number-1]
+    actual = sum(target_score)
+    # Basketball totals never decrease. Above the line, TB has won and TM has
+    # lost even though the final protocol is not available yet.
+    if actual <= s['line']:
+        return None
+    return {'score': target_score, 'source': 'PARI live score: line already crossed',
+            'source_url': 'https://pari-basketball-ai.onrender.com/api/pari/live',
+            'observed_at': event.get('feed_checked_at_utc'), 'basis': 'primary_threshold_crossed',
+            'determined_before_final': True}
+
+
 def result_for(row, evidence):
     if not evidence or not checked_pair(evidence.get('score')):
         return None
@@ -173,8 +214,20 @@ def save_result(identity, result):
             previous = json.loads(old[0])
             if previous.get('state') == 'disputed':
                 return
+            previous_basis = previous.get('evidence', {}).get('basis')
+            new_basis = result.get('evidence', {}).get('basis')
+            if previous_basis == 'primary_threshold_crossed':
+                if new_basis == 'primary_threshold_crossed' and previous.get('state') == result.get('state'):
+                    return
+                if (new_basis in ('primary_completed_period', 'final_protocol_corroborated_by_primary',
+                                  'primary_explicit_finished_protocol')
+                        and previous.get('state') == result.get('state')):
+                    pass
+                elif previous.get('total') != result.get('total'):
+                    result = {'state': 'disputed', 'previous': previous, 'correction': result,
+                              'checked_at': now_ts()}
             # A correction is visible rather than silently rewriting an old win.
-            if previous.get('total') != result.get('total'):
+            elif previous.get('total') != result.get('total'):
                 result = {'state': 'disputed', 'previous': previous, 'correction': result,
                           'checked_at': now_ts()}
             elif previous.get('evidence', {}).get('basis') == 'primary_completed_period' and result.get('evidence', {}).get('basis') in ('final_protocol_corroborated_by_primary', 'primary_explicit_finished_protocol'):
@@ -206,7 +259,7 @@ def observe(events):
     for row in rows():
         event = by_id.get(row['payload']['event'])
         if event:
-            result = result_for(row, completed_period(row, event))
+            result = result_for(row, completed_period(row, event) or crossed_threshold(row, event))
             if result:
                 save_result(row['id'], result)
 
@@ -221,7 +274,10 @@ def edited_text(row):
     text = clean_text(row['payload']['original_text']).removesuffix('\n⏳ Ожидает подтверждения результата.')
     suffix = '\n\n' + marks[state]
     if state != 'disputed':
-        suffix += '\nИтог цели: ' + ':'.join(map(str, result['score'])) + f" · тотал {result['total']}"
+        if result.get('evidence', {}).get('basis') == 'primary_threshold_crossed':
+            suffix += '\nИсход определён досрочно: счёт цели ' + ':'.join(map(str, result['score'])) + f" · тотал уже {result['total']}"
+        else:
+            suffix += '\nИтог цели: ' + ':'.join(map(str, result['score'])) + f" · тотал {result['total']}"
         if row['payload']['signal']['target'] == 'match':
             suffix += '\nПроверено основное время, без ОТ; это исход прогноза, не расчёт ставки с ОТ.'
         suffix += '\nИсточник: ' + result['evidence']['source']
@@ -255,7 +311,8 @@ def group_text(records):
         at = datetime.fromtimestamp(row['sent_at'], MSK).strftime('%H:%M')
         line = f"{at} · {target} · {s['direction']} {s['line']:g} · {marks[result.get('state', 'pending')]}"
         if 'total' in result:
-            line += f" · итог {result['total']}"
+            label = 'уже' if result.get('evidence', {}).get('basis') == 'primary_threshold_crossed' else 'итог'
+            line += f" · {label} {result['total']}"
         lines.append(line)
     tail = ''
     if any('overtime' in r['payload']['signal'].get('reasonCodes', []) for r in records):
