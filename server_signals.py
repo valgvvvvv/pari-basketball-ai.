@@ -60,9 +60,7 @@ def experimental_enabled():
 
 
 def notification_mode():
-    # Two-tier delivery is the normal mode when the bot is enabled. The legacy
-    # flag remains an explicit emergency switch for confirmed-only operation.
-    return 'confirmed_only' if os.environ.get('SIGNAL_CONFIRMED_ONLY') == '1' else 'two_tier'
+    return 'experimental' if experimental_enabled() and os.environ.get('SIGNAL_CONFIRMED_ONLY') != '1' else 'confirmed_only'
 
 
 def notification_policy_allows(card):
@@ -89,6 +87,9 @@ def notification_policy_allows(card):
 
 def experimental_cards(result):
     """Forward robust site watchlist signals without pretending the market is verified."""
+    if not experimental_enabled():
+        STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
+        return []
     selected = []
     rejected = {}
     blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended', 'overtime', 'calibration', 'validation', 'context', 'regime', 'edge'}
@@ -187,8 +188,11 @@ def calculation_direction_cards(result):
 
 def notification_cards(result):
     """Return strict verified signals plus clearly labeled preliminary quarter observations."""
+    if not experimental_enabled() or os.environ.get('SIGNAL_CONFIRMED_ONLY') == '1':
+        STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
+        return []
     candidates = list(result.get('cards', [])) + list(result.get('researchCandidates', []))
-    confirmed = experimental_cards({'researchCandidates': candidates}) if os.environ.get('SIGNAL_CONFIRMED_ONLY') != '1' else []
+    confirmed = experimental_cards({'researchCandidates': candidates})
     # A strict signal always wins over a preliminary observation for the same
     # event/quarter. Preliminary calculations are never promoted to confidence.
     confirmed_keys = {
