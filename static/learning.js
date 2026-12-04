@@ -83,9 +83,14 @@
       const c=d.collection||{};
       panel.innerHTML+='<p>Новые наблюдения: '+Number(c.frozen_observations||0)+' · матчей с независимо проверенным исходом: '+Number(c.independent_games||0)+'. Неподтверждённые исходы не участвуют в обучении.</p>';
       if(d.prospective_report?.length)panel.innerHTML+='<details><summary>Ошибки замороженных прогнозов в реальном лайве</summary>'+d.prospective_report.map(x=>'<p>'+esc(labels[x.cohort]||x.cohort)+' · '+esc(x.target)+' · версия '+esc(x.version)+' · матчей '+x.games+' · ошибка '+Number(x.mae).toFixed(1)+' оч.'+(finite(x.incumbent_mae)?' · на одинаковых '+x.comparable_incumbent_games+' матчах: обучаемая '+Number(x.comparable_challenger_mae).toFixed(1)+' / существующая '+Number(x.incumbent_mae).toFixed(1)+' оч.':' · сопоставимого расчёта основной модели пока нет')+(x.market?' · Brier '+(finite(x.market.brier)?Number(x.market.brier).toFixed(4):'н/д')+' · log loss '+(finite(x.market.log_loss)?Number(x.market.log_loss).toFixed(4):'н/д')+' · вероятностных оценок '+Number(x.market.games||0):'')+'</p>').join('')+'</details>';
-      const accuracyResponse=await root.fetch('/api/learning/agent-accuracy',{cache:'no-store'});
-      if(accuracyResponse.ok){
-        const accuracy=await accuracyResponse.json();
+      let accuracy=d.agent_accuracy||{};
+      if(!Array.isArray(accuracy.per_agent)||!accuracy.per_agent.length){
+        try{
+          const accuracyResponse=await root.fetch('/api/learning/agent-accuracy',{cache:'no-store'});
+          if(accuracyResponse.ok)accuracy=await accuracyResponse.json();
+        }catch(_accuracyError){}
+      }
+      if(accuracy&&accuracy.status){
         const percent=value=>finite(value)?(Number(value)*100).toFixed(1)+'%':'н/д';
         const accuracyRows=(accuracy.per_agent||[]).map(a=>'<tr><td>'+esc(a.name)+'</td><td>'+Number(a.decisions||0)+'</td><td>'+Number(a.support||0)+'</td><td>'+percent(a.support_interval_coverage)+'</td><td>'+Number(a.challenge||0)+'</td><td>'+percent(a.challenge_interval_miss_rate)+'</td><td>'+percent(a.diagnostic_accuracy)+'</td></tr>').join('');
         panel.innerHTML+='<details><summary>Историческая проверка каждого агента · завершённых матч-периодов: '+Number(accuracy.evaluated_game_periods||0)+'</summary>'+
