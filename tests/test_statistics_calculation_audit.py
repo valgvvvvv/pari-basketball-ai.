@@ -80,3 +80,62 @@ class ProviderIsolationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(server._LIVE_ENRICHMENT_CACHE[e['id']]['team_history'])
             self.assertEqual(server._LIVE_ENRICHMENT_LAST_STATUS['status'],'partial')
 
+
+
+class LearningPeriodStatisticsTests(unittest.TestCase):
+    def test_period_model_uses_only_current_period_eligible_statistics(self):
+        import learning_service
+        from unittest.mock import patch
+
+        metrics = learning_service.model.METRICS
+        period_rows = [
+            {'metric_key': key, 'home': 2, 'away': 3, 'target': 'period',
+             'target_period': 2, 'period': 2, 'period_score_basis': [15, 14],
+             'calculation_eligible': True}
+            for key in metrics
+        ]
+        event = {
+            'id': 'period-stat-test', 'period': 2, 'period_count': 4,
+            'period_length_seconds': 600, 'timer_semantics_verified': True,
+            'clock': '05:00', 'score': [35, 32], 'period_scores': [[20, 18]],
+            'period_statistics': period_rows,
+            # Large match totals must never leak into the current-quarter model.
+            'external_statistics': [
+                {'metric_key': key, 'home': 100, 'away': 100,
+                 'target': 'match', 'calculation_eligible': True}
+                for key in metrics
+            ],
+        }
+        with patch.object(learning_service.model, 'cohort', return_value=('nba', 4, 600)), \
+             patch.object(learning_service.model, 'stamp', return_value=12345), \
+             patch.object(learning_service.time, 'time', return_value=12345):
+            _, state = learning_service.state_from_event(event, 'period', 'now', strict=False)
+
+        self.assertEqual(state['current'], 29)
+        self.assertEqual(state['statistics'], {key: 5 for key in metrics})
+
+    def test_period_statistics_conflict_withholds_only_conflicted_metric(self):
+        import learning_service
+        from unittest.mock import patch
+
+        metrics = learning_service.model.METRICS
+        rows = [
+            {'metric_key': key, 'home': 2, 'away': 3, 'target': 'period',
+             'target_period': 2, 'period': 2, 'period_score_basis': [15, 14],
+             'calculation_eligible': True}
+            for key in metrics
+        ]
+        rows.append({**rows[0], 'home': 9})
+        event = {
+            'id': 'period-stat-conflict', 'period': 2, 'period_count': 4,
+            'period_length_seconds': 600, 'timer_semantics_verified': True,
+            'clock': '05:00', 'score': [35, 32], 'period_scores': [[20, 18]],
+            'period_statistics': rows,
+        }
+        with patch.object(learning_service.model, 'cohort', return_value=('nba', 4, 600)), \
+             patch.object(learning_service.model, 'stamp', return_value=12345), \
+             patch.object(learning_service.time, 'time', return_value=12345):
+            _, state = learning_service.state_from_event(event, 'period', 'now', strict=False)
+
+        self.assertNotIn(metrics[0], state['statistics'])
+        self.assertEqual(len(state['statistics']), len(metrics) - 1)
