@@ -205,6 +205,71 @@ def prospective_report(labels):
     return report
 
 
+def agent_accuracy_report(observations, labels):
+    """Score each specialist's support/challenge against two-source period finals."""
+    latest = {}
+    for identity, label in labels.items():
+        observation = observations.get(identity)
+        if not observation or observation.get('result_conflict') or label.get('target') != 'period':
+            continue
+        if observation.get('target') != 'period':
+            continue
+        prediction = observation.get('prediction') or {}
+        interval = prediction.get('interval80')
+        actual = label.get('actual')
+        agents = ((prediction.get('agent_council') or {}).get('agents') or [])
+        if (not model.number(actual) or not isinstance(interval, list) or len(interval) != 2 or
+                not all(model.number(v) for v in interval) or not agents):
+            continue
+        key = (str(observation.get('event_id') or label.get('game_id') or ''), observation.get('period'))
+        if not key[0]:
+            continue
+        captured = observation.get('captured_at') or ''
+        if key not in latest or captured >= latest[key]['captured_at']:
+            latest[key] = {'captured_at': captured, 'covered': interval[0] <= actual <= interval[1],
+                           'agents': agents}
+
+    totals = {}
+    for sample in latest.values():
+        for agent in sample['agents']:
+            agent_id = agent.get('id')
+            if not agent_id or agent_id == 'coordinator':
+                continue
+            row = totals.setdefault(agent_id, {
+                'id': agent_id, 'name': agent.get('name') or agent_id,
+                'support': 0, 'support_hit': 0, 'challenge': 0,
+                'challenge_miss': 0, 'abstain': 0,
+            })
+            stance = agent.get('revised_opinion')
+            if stance == 'support':
+                row['support'] += 1
+                row['support_hit'] += int(sample['covered'])
+            elif stance == 'challenge':
+                row['challenge'] += 1
+                row['challenge_miss'] += int(not sample['covered'])
+            else:
+                row['abstain'] += 1
+
+    per_agent = []
+    for row in sorted(totals.values(), key=lambda item: item['name']):
+        decisions = row['support'] + row['challenge']
+        correct = row['support_hit'] + row['challenge_miss']
+        per_agent.append({
+            **row, 'decisions': decisions, 'correct_diagnostics': correct,
+            'diagnostic_accuracy': correct / decisions if decisions else None,
+            'support_interval_coverage': row['support_hit'] / row['support'] if row['support'] else None,
+            'challenge_interval_miss_rate': row['challenge_miss'] / row['challenge'] if row['challenge'] else None,
+        })
+    return {
+        'status': 'available' if len(latest) >= 10 else 'insufficient_sample',
+        'evaluated_game_periods': len(latest), 'minimum_game_periods': 10,
+        'source': 'GitHub Actions checkpoint · independently reconciled two-source finals',
+        'metric': 'Support is validated when the final period total lands inside the frozen 80% interval; challenge is validated when it lands outside.',
+        'per_agent': per_agent, 'production_eligible': False,
+        'note': 'Only completed periods with independently verified results are scored. This is descriptive diagnostics, not a promotion or signal gate.',
+    }
+
+
 async def run(directory):
     root = Path(directory); root.mkdir(parents=True, exist_ok=True)
     path = root/'checkpoint.json.gz'
@@ -244,6 +309,7 @@ async def run(directory):
     rows = seed+universal_seed+fresh+universal_fresh
     a = model.train(rows)
     a['prospective_report'] = prospective_report(state['labels'])
+    a['agent_accuracy'] = agent_accuracy_report(state['observations'], state['labels'])
     a['collection'] = {**diagnostic, 'frozen_observations':len(state['observations']), 'independent_labeled_checkpoints':len(state['labels']), 'independent_games':len({r['game_id'] for r in state['labels'].values()})}
     # A malformed/empty candidate never replaces the bundled model.
     if a['models']:
