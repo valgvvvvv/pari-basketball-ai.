@@ -3426,6 +3426,36 @@ def _finalize_live_statistics(events):
                 ("field_goals_attempted", "free_throws_attempted", "offensive_rebounds", "turnovers")
                 if not any(r.get('metric_key') == metric and r.get('calculation_eligible') for r in normalized)],
         }
+        # Mirror the exact input gate in learning_service.state_from_event.
+        # This reports eligible inputs; it does not claim a trained full-profile
+        # model was selected or that a forecast used them.
+        learning_required = tuple(learning_service.model.METRICS)
+        learning_available = []
+        learning_excluded = {}
+        for metric in learning_required:
+            candidates = [r for r in normalized
+                if r.get('metric_key') == metric
+                and r.get('calculation_eligible') is True
+                and r.get('target') in (None, 'match')
+                and (r.get('score_basis') is None or r.get('score_basis') == event.get('score'))
+                and learning_service.model.number(r.get('home'))
+                and learning_service.model.number(r.get('away'))]
+            if candidates:
+                learning_available.append(metric)
+            else:
+                learning_excluded[metric] = (
+                    'not_received_or_not_calculation_eligible'
+                    if not any(r.get('metric_key') == metric for r in normalized)
+                    else 'score_mismatch_or_period_only_or_non_numeric'
+                )
+        event['statistics_quality']['learning_model_inputs'] = {
+            'required': list(learning_required),
+            'eligible_inputs': learning_available,
+            'missing_inputs': [k for k in learning_required if k not in learning_available],
+            'excluded_reasons': learning_excluded,
+            'ready_for_full_profile': len(learning_available) == len(learning_required),
+            'note': 'Eligible inputs only; actual profile selection is reported by learning prediction.',
+        }
 
 
 def _extract_pari_live_statistics(objects):
