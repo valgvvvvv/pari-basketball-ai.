@@ -22,6 +22,8 @@
     if(!c)return '';
     const opinion={support:'за',challenge:'против',abstain:'воздержался',coordinator:'координатор'};
     const votes=c.votes||{};
+    const dq=c.data_quality||{},admission=c.admission_status||{};
+    const qualityLabel={adequate_for_shadow_review:'достаточно для теневого разбора',limited:'ограниченное',insufficient:'недостаточное'}[dq.status]||'не определено';
     const targetLabel=target==='match'?'Матч':'Период';
     const agents=(c.agents||[]).map(a=>'<tr><td>'+esc(a.name)+'</td><td>'+esc(opinion[a.initial_opinion]||a.initial_opinion)+'</td><td>'+esc(opinion[a.revised_opinion]||a.revised_opinion)+'</td><td>'+esc(a.reason||'')+'</td></tr>').join('');
     const rounds=(c.rounds||[]).map(r=>{
@@ -39,6 +41,10 @@
       '<p><b>'+esc(c.decision_label||'Ожидаем анализ')+'</b> · 19 специалистов + главный координатор</p>'+
       '<p>За: '+Number(votes.support||0)+' · против: '+Number(votes.challenge||0)+' · воздержались: '+Number(votes.abstain||0)+
       ' · пересчётов по изменившимся входам: '+Number(c.recalculation_count||0)+'</p>'+
+      '<p>Качество данных: '+esc(qualityLabel)+' · таймер: '+(dq.timer_verified?'подтверждён':'не подтверждён')+
+      ' · статистика: '+Number(dq.statistics_available||0)+'/'+Number(dq.statistics_required||5)+
+      ' · конфликтов: '+Number(dq.source_conflicts||0)+'</p>'+
+      '<p>Допуск: '+esc(admission.status||'shadow_only')+' — '+esc(admission.reason||'не допускается к основным сигналам')+'</p>'+
       '<p class="muted">Последний пересчёт: '+esc(c.recalculation_reason||'нет данных')+' · '+esc(c.recalculated_at_utc||'')+'</p>'+
       '<details class="agent-council-details"><summary>Показать все 20 мнений и четыре раунда обсуждения</summary>'+
       '<div class="table-wrap"><table><thead><tr><th>Агент</th><th>Первичное мнение</th><th>После обсуждения</th><th>Основание</th></tr></thead><tbody>'+agents+'</tbody></table></div>'+
