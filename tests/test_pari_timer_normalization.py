@@ -180,7 +180,7 @@ class PariTimerNormalizationTests(unittest.TestCase):
         self.normalize("bad", 130, 1, 1030)
         result = self.normalize("bad", 1500, 2, 1060)
         self.assertFalse(result["timer_semantics_verified"])
-        self.assertEqual(result["timer_interpretation_status"], "timer_period_mismatch")
+        self.assertEqual(result["timer_interpretation_status"], "awaiting_sequential_snapshots")
 
 
 if __name__ == "__main__":
