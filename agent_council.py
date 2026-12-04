@@ -229,7 +229,7 @@ def _evaluate_specialists(event, target, prediction, now):
     else:
         add("target_window", "abstain", "Нет подтверждённого формата и прошедшего времени периода.")
 
-    if conflicts or event.get("clock_integrity", {}).get("valid") is False or event.get("period_score_conflicts"):
+    if conflicts or (event.get("clock_integrity") or {}).get("valid") is False or event.get("period_score_conflicts"):
         add("contradictions", "challenge", "Обнаружено противоречие между счётом, часами или статистикой.",
             {"conflicts": conflicts[:6], "clock_valid": (event.get("clock_integrity") or {}).get("valid")}, "high")
     else:
