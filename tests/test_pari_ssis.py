@@ -30,6 +30,7 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual([x['metric_key'] for x in r['statistics']],['points'])
         self.assertEqual(len(r['periods']),3)
         self.assertEqual(r['periods'][0]['observed_at_utc'],self.now)
+        self.assertTrue(all(x['target']=='period' and x['target_period']==x['period'] for x in r['periods']))
 
     def test_identity_and_stale_score_are_rejected(self):
         self.d['event']['raw']['team1Id'] = 123
