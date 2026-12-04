@@ -2140,8 +2140,10 @@ async function refreshResearchMetrics(){
     const bins=(data.calibration?.bins||[]).filter(x=>x.count>0);
     const curve=bins.length?bins.map(x=>Math.round(x.mean_predicted*100)+'%→'+Math.round(x.observed_frequency*100)+'% (n='+x.count+')').join('; '):'недостаточно данных для калибровочной кривой';
     const calibration=data.calibration||{};
-    const calibrator=data.calibrator||{};
-    if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики по независимо подтверждённым исходам: Brier '+fmt(data.brier_score_multiclass)+' · Log loss '+fmt(data.log_loss_multiclass)+' · ECE '+fmt(calibration.ece)+' · MCE '+fmt(calibration.mce)+' · проверено '+data.scored_forecasts+'/'+data.labeled_forecasts+'. Калибровка выбранного направления: '+curve+'. Калибратор: '+(calibrator.method||'неизвестен')+' ('+(calibrator.status||'не подтверждён')+'). Push исключены из directional calibration.';
+    const calibrator=data.calibrator||{},split=calibrator.split||{},test=calibrator.test_metrics||{};
+    const splitText=' · хронологические матчи train/cal/test: '+Number(split.train_games||0)+'/'+Number(split.calibration_games||0)+'/'+Number(split.test_games||0);
+    const testText=test.games?' · нетронутый test: Brier '+fmt(test.brier)+' · Log loss '+fmt(test.log_loss)+' · ECE '+fmt(test.ece)+' · MCE '+fmt(test.mce):'';
+    if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики по независимо подтверждённым исходам: Brier '+fmt(data.brier_score_multiclass)+' · Log loss '+fmt(data.log_loss_multiclass)+' · ECE '+fmt(calibration.ece)+' · MCE '+fmt(calibration.mce)+' · проверено '+data.scored_forecasts+'/'+data.labeled_forecasts+'. Калибровка выбранного направления: '+curve+'. Калибратор: '+(calibrator.method||'неизвестен')+' ('+(calibrator.status||'не подтверждён')+')'+splitText+testText+'. Калибратор остаётся Shadow и не меняет live-прогнозы.';
   }catch(error){
     if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики пока недоступны: '+error.message;
   }
