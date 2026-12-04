@@ -354,6 +354,38 @@ def evaluate(event, target, prediction, now=None):
                     "revision_reason": a["revision_reason"]} for a in agents]},
         {"number": 4, "name": "Решение координатора", "summary": label, "items": [round4]},
     ]
+    stats = (prediction.get("state") or {}).get("statistics") or {}
+    required_stats = ("field_goals_attempted", "free_throws_attempted", "offensive_rebounds", "turnovers", "team_fouls")
+    available_stats = [key for key in required_stats if _finite(stats.get(key)) and stats.get(key) >= 0]
+    score_ready = isinstance(event.get("score"), list) and len(event["score"]) == 2 and all(_finite(x) and x >= 0 for x in event["score"])
+    format_ready = event.get("period_count") in (2, 4) and _finite(event.get("period_length_seconds")) and event["period_length_seconds"] > 0
+    timer_ready = event.get("timer_semantics_verified") is True
+    source_ready = score_ready and not conflicts
+    snapshot_ready = age is not None and 0 <= age <= 90
+    if not source_ready or not format_ready or not snapshot_ready or prediction.get("status") != "shadow":
+        quality_status = "insufficient"
+    elif not timer_ready or len(available_stats) < len(required_stats):
+        quality_status = "limited"
+    else:
+        quality_status = "adequate_for_shadow_review"
+    data_quality = {
+        "status": quality_status,
+        "score_valid": score_ready,
+        "source_conflicts": len(conflicts),
+        "format_verified": format_ready,
+        "timer_verified": timer_ready,
+        "snapshot_fresh": snapshot_ready,
+        "snapshot_age_seconds": round(age, 1) if age is not None else None,
+        "statistics_available": len(available_stats),
+        "statistics_required": len(required_stats),
+        "statistics_missing": [key for key in required_stats if key not in available_stats],
+        "model_quality_gate": prediction.get("quality_gate"),
+    }
+    admission_status = {
+        "status": "shadow_only",
+        "production_eligible": False,
+        "reason": "Для допуска нужны независимая проспективная проверка, подтверждённая калибровка и устойчивое превосходство над базовой моделью; эти условия здесь не заявляются.",
+    }
     record = {
         "recalculated_at_utc": datetime.fromtimestamp(now, timezone.utc).isoformat(),
         "recalculation_reason": _change_reason(previous_inputs, current) if changed else "плановый цикл: входы без изменений",
@@ -366,6 +398,8 @@ def evaluate(event, target, prediction, now=None):
         "decision": decision,
         "decision_label": label,
         "votes": votes,
+        "data_quality": data_quality,
+        "admission_status": admission_status,
         "production_eligible": False,
         "automatic_priority_enabled": False,
         "telegram_impact": False,
