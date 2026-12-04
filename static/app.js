@@ -1984,7 +1984,9 @@ async function refreshLiveMatches() {
             scoreValid:validateScoreTimeline(ev,findLiveScore(ev),findLivePeriod(ev)).valid&&ev.clock_integrity?.valid!==false,
             paused:ev.timer_paused===true,period:findLivePeriod(ev),periodCount:fmt?.periods,periodLengthSeconds:fmt?.seconds,
             currentMatch:findLiveScore(ev)?.reduce((a,b)=>a+b,0),currentPeriod:quarterForecast.current??ev.learning?.period?.state?.current??null,
-            remainingSeconds:left,markets:ev.verified_total_markets||[],estimates:[...evaluations,...learningEstimates]});
+            remainingSeconds:left,
+            matchForecastReady:forecast.ready===true&&forecast.kind!=="market_reference",
+            periodForecastReady:quarterForecast.ready===true&&quarterForecast.kind!=="market_reference"});
           allEvaluations.push(...evaluations);
           for(const [target,f] of [["Матч",forecast],[isTwentyMinuteHalves(ev)?"Тайм":"Четверть",quarterForecast]]){
             if(!f.ready||f.kind==="market_reference"){
@@ -2008,7 +2010,7 @@ async function refreshLiveMatches() {
           const researchTag=research.length?'<span class="research-signal">◉ Направление прошло сценарии риска · точность не проверена</span>':"";
           const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
-            '<span class="live-match-meta">'+escapeHtml(sortRank.label)+'</span>'+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
+            highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
   
         } catch (renderError) {
           // A failed forecast/AI submodel must not hide source facts from the card.
@@ -2138,8 +2140,10 @@ async function refreshResearchMetrics(){
     const bins=(data.calibration?.bins||[]).filter(x=>x.count>0);
     const curve=bins.length?bins.map(x=>Math.round(x.mean_predicted*100)+'%→'+Math.round(x.observed_frequency*100)+'% (n='+x.count+')').join('; '):'недостаточно данных для калибровочной кривой';
     const calibration=data.calibration||{};
-    const calibrator=data.calibrator||{};
-    if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики по независимо подтверждённым исходам: Brier '+fmt(data.brier_score_multiclass)+' · Log loss '+fmt(data.log_loss_multiclass)+' · ECE '+fmt(calibration.ece)+' · MCE '+fmt(calibration.mce)+' · проверено '+data.scored_forecasts+'/'+data.labeled_forecasts+'. Калибровка выбранного направления: '+curve+'. Калибратор: '+(calibrator.method||'неизвестен')+' ('+(calibrator.status||'не подтверждён')+'). Push исключены из directional calibration.';
+    const calibrator=data.calibrator||{},split=calibrator.split||{},test=calibrator.test_metrics||{},rawTest=calibrator.raw_test_metrics||{};
+    const splitText=' · хронологические матчи train/cal/test: '+Number(split.train_games||0)+'/'+Number(split.calibration_games||0)+'/'+Number(split.test_games||0);
+    const testText=test.games?' · нетронутый test: Brier '+fmt(rawTest.brier)+' → '+fmt(test.brier)+'; Log loss '+fmt(rawTest.log_loss)+' → '+fmt(test.log_loss)+'; ECE '+fmt(rawTest.ece)+' → '+fmt(test.ece)+'; MCE '+fmt(rawTest.mce)+' → '+fmt(test.mce):'';
+    if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики по независимо подтверждённым исходам: Brier '+fmt(data.brier_score_multiclass)+' · Log loss '+fmt(data.log_loss_multiclass)+' · ECE '+fmt(calibration.ece)+' · MCE '+fmt(calibration.mce)+' · проверено '+data.scored_forecasts+'/'+data.labeled_forecasts+'. Калибровка выбранного направления: '+curve+'. Калибратор: '+(calibrator.method||'неизвестен')+' ('+(calibrator.status||'не подтверждён')+')'+splitText+testText+'. Калибратор остаётся Shadow и не меняет live-прогнозы.';
   }catch(error){
     if($("researchMetricsStatus"))$("researchMetricsStatus").textContent='Метрики пока недоступны: '+error.message;
   }

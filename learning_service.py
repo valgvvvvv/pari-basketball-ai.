@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import learning_model as model
+import agent_council
 from runtime_logging import emit_diagnostic
 
 ROOT = Path(__file__).resolve().parent
@@ -245,8 +246,9 @@ def predict(event, target, checked):
     return result
 
 
-def observe(event, checked, predictions):
-    """Keep a frozen prediction once per clock-minute, including nonselected games."""
+def observe(event, checked, predictions, councils=None):
+    """Keep a frozen prediction and its shadow-council review once per clock-minute."""
+    councils = councils or {}
     fmt = model.cohort(event)
     if not fmt:
         return
@@ -264,6 +266,8 @@ def observe(event, checked, predictions):
             # and the same historical report on every minute of every game.
             frozen = {k:p[k] for k in ('status','target','calibrated','priority','model_version','center','expected_remaining',
                       'interval80','profile','cohort','state','baseline_center','market_prediction','model_scope') if k in p}
+            if target in councils:
+                frozen['agent_council'] = councils[target]
             row = dict(event_id=str(event['id']), captured_at=checked, period=event['period'], target=target,
                        origin=origin, prediction=frozen)
             key = ':'.join([str(event['id']), target, str(event['period']), str(int(p['state']['period_elapsed']//60)), p['model_version']])
@@ -285,8 +289,24 @@ def attach(data, histories):
         try:
             e = {**event, 'recent_snapshots': histories.get(str(event.get('id')), [])}
             predictions = {t: predict(e, t, data.get('checked_at_utc')) for t in ('match', 'period')}
+            councils = {}
+            for target in ('match', 'period'):
+                try:
+                    councils[target] = agent_council.evaluate(e, target, predictions[target])
+                except Exception as exc:
+                    # Optional shadow research must never break the primary LIVE feed.
+                    councils[target] = {
+                        'agent_count': 20, 'specialist_count': 19,
+                        'decision': 'council_unavailable', 'decision_label': 'Совет временно недоступен',
+                        'votes': {'support': 0, 'challenge': 0, 'abstain': 19},
+                        'production_eligible': False, 'automatic_priority_enabled': False,
+                        'telegram_impact': False, 'forecast_mutation': False,
+                        'engine_disclosure': 'Ошибка теневого совета: ' + type(exc).__name__,
+                        'history': [], 'rounds': [], 'agents': [],
+                    }
             event['learning'] = predictions
-            observe(e, data.get('checked_at_utc'), predictions)
+            event['agent_council'] = councils
+            observe(e, data.get('checked_at_utc'), predictions, councils)
         except (OSError, sqlite3.Error):
             # Isolate storage failure from the live feed, but never silently claim capture.
             event['learning'] = {t: dict(status='waiting', reason='Хранилище обучения недоступно', priority=False, calibrated=False) for t in ('match', 'period')}
@@ -312,6 +332,94 @@ def export(after_cursor=0, limit=20000):
         db.close()
 
 
+_AGENT_ACCURACY_CACHE = {"at": 0.0, "value": None}
+
+
+def agent_accuracy():
+    """Descriptive per-agent interval-coverage review from completed PARI periods."""
+    now = time.time()
+    cached = _AGENT_ACCURACY_CACHE.get("value")
+    if cached is not None and now - _AGENT_ACCURACY_CACHE.get("at", 0) < 300:
+        return cached
+    rows = export(after_cursor=0, limit=20000)
+    latest = {}
+    for row in rows:
+        if row.get("target") != "period":
+            continue
+        period = row.get("period")
+        actual_row = (row.get("primary_periods") or {}).get(str(period))
+        prediction = row.get("prediction") or {}
+        interval = prediction.get("interval80")
+        center = prediction.get("center")
+        score = (actual_row or {}).get("score")
+        if (not isinstance(score, list) or len(score) != 2 or
+                not all(model.number(v) and v >= 0 for v in score) or
+                not isinstance(interval, list) or len(interval) != 2 or
+                not all(model.number(v) for v in interval) or not model.number(center)):
+            continue
+        event_id = str(row.get("event_id") or "")
+        if not event_id:
+            continue
+        key = (event_id, period)
+        captured = row.get("captured_at") or 0
+        if key not in latest or captured >= latest[key]["captured_at"]:
+            latest[key] = {
+                "captured_at": captured,
+                "actual": sum(score),
+                "interval": interval,
+                "center": center,
+                "agents": (prediction.get("agent_council") or {}).get("agents") or [],
+            }
+
+    totals = {}
+    for sample in latest.values():
+        covered = sample["interval"][0] <= sample["actual"] <= sample["interval"][1]
+        for agent in sample["agents"]:
+            agent_id = agent.get("id")
+            if not agent_id or agent_id == "coordinator":
+                continue
+            row = totals.setdefault(agent_id, {
+                "id": agent_id, "name": agent.get("name") or agent_id,
+                "support": 0, "support_hit": 0, "challenge": 0,
+                "challenge_miss": 0, "abstain": 0,
+            })
+            stance = agent.get("revised_opinion")
+            if stance == "support":
+                row["support"] += 1
+                row["support_hit"] += int(covered)
+            elif stance == "challenge":
+                row["challenge"] += 1
+                row["challenge_miss"] += int(not covered)
+            else:
+                row["abstain"] += 1
+
+    per_agent = []
+    for row in sorted(totals.values(), key=lambda x: x["name"]):
+        decisions = row["support"] + row["challenge"]
+        correct = row["support_hit"] + row["challenge_miss"]
+        per_agent.append({
+            **row,
+            "decisions": decisions,
+            "correct_diagnostics": correct,
+            "diagnostic_accuracy": correct / decisions if decisions else None,
+            "support_interval_coverage": row["support_hit"] / row["support"] if row["support"] else None,
+            "challenge_interval_miss_rate": row["challenge_miss"] / row["challenge"] if row["challenge"] else None,
+        })
+    result = {
+        "status": "available" if len(latest) >= 10 else "insufficient_sample",
+        "evaluated_game_periods": len(latest),
+        "minimum_game_periods": 10,
+        "metric": "support is validated when the final period total lands inside the frozen 80% interval; challenge is validated when it lands outside",
+        "per_agent": per_agent,
+        "production_eligible": False,
+        "note": "Only independently captured completed PARI periods are scored; the unfinished/final period is not guessed. Descriptive diagnostic only; no model, signal or Telegram changes.",
+        "evaluated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+    }
+    _AGENT_ACCURACY_CACHE["at"] = now
+    _AGENT_ACCURACY_CACHE["value"] = result
+    return result
+
+
 def status():
     a = artifact()
     return dict(schema=model.SCHEMA, version=a['version'], calibrated=False, automatic_priority_enabled=False,
@@ -319,7 +427,13 @@ def status():
                 cohorts={k: {f: m[f] for f in ('profile', 'train_games', 'calibration_games', 'report', 'evidence', 'trained_through')} for k, m in a['models'].items()},
                 last_update=LAST_UPDATE, update_error=UPDATE_ERROR,
                 collection=a.get('collection', {}), prospective_report=a.get('prospective_report', []),
+                agent_accuracy=a.get('agent_accuracy', {}),
                 learning='Переобучение в GitHub Actions; проверка исходов по двум источникам. Новые версии остаются Shadow.',
+                agent_council={'specialists': 19, 'coordinator': 1, 'rounds': 4,
+                    'recalculation_seconds': 30, 'mode': 'shadow',
+                    'engine': 'deterministic_shadow_specialists',
+                    'production_eligible': False, 'telegram_impact': False,
+                    'disclosure': '19 алгоритмических специалистов и координатор; отдельные LLM/API-вызовы не подключены.'},
                 storage='Локальный кэш временный; продолжение обучения хранится в артефактах GitHub Actions',
                 limitation='Историческая реконструкция не подтверждает доступность всех данных в лайве; калиброванная вероятность и прибыль не заявляются')
 

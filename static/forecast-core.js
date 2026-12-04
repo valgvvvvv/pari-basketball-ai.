@@ -342,45 +342,26 @@
     return result.sort((a,b)=>b.probability-a.probability||(a.target<b.target?-1:a.target>b.target?1:0)||a.line-b.line);
   }
   function rankLiveMatch(input){
-    const id=String(input.eventId??''),formatOrder=input.periodCount===2&&input.periodLengthSeconds===1200?1:0,
-      fallback=label=>({id,formatOrder,tier:2,probability:null,label,calibrated:false,priority:false});
+    const id=String(input.eventId??'');
+    const formatOrder=input.periodCount===2&&input.periodLengthSeconds===1200?1:0;
+    const fallback=tier=>({id,formatOrder,tier,probability:null,calibrated:false,priority:false});
     const left=input.remainingSeconds,length=input.periodLengthSeconds,period=input.period,count=input.periodCount;
-    if(input.paused===true||left===length)return fallback('Пауза / начало периода');
-    if(!Number.isFinite(input.ageSeconds)||input.ageSeconds<0||input.ageSeconds>90||input.timerVerified!==true||input.scoreValid!==true||
-       !Number.isFinite(left)||!Number.isFinite(length)||left<=0||left>length||![2,4].includes(count)||!Number.isInteger(period)||period<1||period>count)
-      return fallback('Нет свежих согласованных данных');
-    const active=(input.markets||[]).filter(m=>{
-      const age=(input.nowMs-Date.parse(m.quotedAtUtc||''))/1000;
-      const current=m.target==='match'?input.currentMatch:input.currentPeriod;
-      return String(m.eventId)===id&&['match','quarter','half'].includes(m.target)&&
-        (m.target==='match'||m.period===period)&&m.suspended===false&&m.pricesVerified===true&&
-        [m.overOdds,m.underOdds].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>1)&&
-        typeof m.line==='number'&&Number.isFinite(m.line)&&Number.isFinite(current)&&m.line>current&&Number.isFinite(age)&&age>=0&&age<=90;
-    });
-    const timely=active.filter(m=>m.target==='match'?(period<count||left>60):left>60);
-    if(!timely.length)return fallback(active.length?'Последняя минута · рынок в конце списка':'Нет подтверждённых открытых линий');
-    const candidates=[];
-    for(const target of ['quarter','half','match']){
-      const rows=timely.filter(m=>m.target===target).sort((a,b)=>a.line-b.line);
-      if(!rows.length)continue;
-      // Freeze a central OPEN line before comparing probabilities. An easy
-      // alternative with a tiny payout must not win the event ranking.
-      const m=rows[Math.floor((rows.length-1)/2)];
-      if(m.rulesConfirmed!==true||!m.ruleSource||m.includesOvertime!==false)continue;
-      const estimates=(input.estimates||[]).filter(x=>x.target===target&&x.line===m.line&&x.calculationAvailable===true&&
-        !(x.reasonCodes||[]).some(c=>['data','preliminary','probabilities','rules','overtime','prices','quote','suspended'].includes(c))&&
-        [x.pOver,x.pUnder,x.pPush??0].every(p=>typeof p==='number'&&Number.isFinite(p)&&p>=0&&p<=1)&&
-        Math.abs(x.pOver+x.pUnder+(x.pPush??0)-1)<.002);
-      const x=estimates.find(x=>x.source==='learning')||estimates[0];
-      if(!x)continue;
-      candidates.push({target,line:m.line,probability:Math.max(x.pOver,x.pUnder),direction:x.pOver>=x.pUnder?'ТБ':'ТМ',source:x.source||'primary'});
-    }
-    candidates.sort((a,b)=>b.probability-a.probability||(a.target<b.target?-1:a.target>b.target?1:0));
-    if(!candidates.length)return {id,formatOrder,tier:1,probability:null,label:'Линия открыта · нет сопоставимой оценки',calibrated:false,priority:false};
-    const best=candidates[0],target={match:'Матч',quarter:'Четверть',half:'Тайм'}[best.target];
-    return {id,formatOrder,tier:0,...best,label:target+' · '+best.direction+' '+best.line+' · расчётный уклон, вероятность не проверена',calibrated:false,priority:false};
+    const fresh=Number.isFinite(input.ageSeconds)&&input.ageSeconds>=0&&input.ageSeconds<=90;
+    const validFormat=Number.isFinite(length)&&length>0&&[2,4].includes(count)&&Number.isInteger(period)&&period>=1&&period<=count;
+    const validClock=Number.isFinite(left)&&left>=0&&left<=length;
+    if(!fresh||input.scoreValid!==true||!validFormat)return fallback(2);
+    if(!validClock)return fallback(2);
+    if(input.paused===true||left===0||left===length)return fallback(1);
+    // Sorting is about forecast readiness, not market availability or an
+    // uncalibrated probability. A missing/uncertain clock is a caveat tier.
+    if(input.timerVerified!==true)return fallback(1);
+    const matchReady=input.matchForecastReady===true;
+    const periodReady=input.periodForecastReady===true;
+    if(matchReady&&periodReady)return fallback(0);
+    if(matchReady||periodReady)return fallback(1);
+    return fallback(2);
   }
-  function compareLiveMatches(a,b){return (a.formatOrder??0)-(b.formatOrder??0)||a.tier-b.tier||((b.probability??-1)-(a.probability??-1))||(a.id<b.id?-1:a.id>b.id?1:0);}
+  function compareLiveMatches(a,b){return (a.formatOrder??0)-(b.formatOrder??0)||a.tier-b.tier||(a.id<b.id?-1:a.id>b.id?1:0);}
   function stableLiveQueue(ranks,previous,nowMs){
     const old=previous||{ids:[],items:{},lastReorderAt:0},items={},byId=new Map(ranks.map(r=>[r.id,r]));
     const fresh=ranks.filter(r=>!old.items[r.id]).sort(compareLiveMatches).map(r=>r.id);
@@ -397,19 +378,9 @@
     let ids=old.ids.filter(id=>byId.has(id)).concat(fresh);
     const position=new Map(ids.map((id,i)=>[id,i]));
     ids.sort((a,b)=>(items[a].formatOrder??0)-(items[b].formatOrder??0)||items[a].tier-items[b].tier||position.get(a)-position.get(b));
-    const due=!old.ids.length||nowMs-old.lastReorderAt>=45000;
-    if(due||fresh.length){
-      // Stable insertion: small probability changes preserve previous order.
-      for(let i=1;i<ids.length;i++){
-        if(!due&&!fresh.includes(ids[i]))continue;
-        let j=i;
-        while(j>0&&(items[ids[j]].formatOrder??0)===(items[ids[j-1]].formatOrder??0)&&items[ids[j]].tier===items[ids[j-1]].tier&&
-          (byId.get(ids[j]).probability??-1)-(byId.get(ids[j-1]).probability??-1)>=.05){
-          [ids[j-1],ids[j]]=[ids[j],ids[j-1]];j--;
-        }
-      }
-    }
-    return {ids,items,lastReorderAt:due?nowMs:old.lastReorderAt};
+    // Rank only by format and readiness tier. Keep previous order within
+    // a tier; model probabilities are uncalibrated and must not reshuffle cards.
+    return {ids,items,lastReorderAt:nowMs};
   }
   function selectPrioritySignals(input){return evaluateSignals(input).filter(x=>x.priority===true);}
   function selectCalculatedDirections(evaluations){

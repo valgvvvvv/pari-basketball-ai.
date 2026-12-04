@@ -18,6 +18,41 @@
     if(!available.length)return '';
     return '<span class="live-match-meta">Обучаемая модель · '+available.map(([t,p])=>(t==='match'?'Матч без ОТ':'Период')+': '+Number(p.center).toFixed(1)+(p.model_scope==='universal_transfer'?' (общая)':'')).join(' · ')+' · эксперимент</span>';
   }
+  function renderCouncil(c,target){
+    if(!c)return '';
+    const opinion={support:'за',challenge:'против',abstain:'воздержался',coordinator:'координатор'};
+    const votes=c.votes||{};
+    const dq=c.data_quality||{},admission=c.admission_status||{};
+    const qualityLabel={adequate_for_shadow_review:'достаточно для теневого разбора',limited:'ограниченное',insufficient:'недостаточное'}[dq.status]||'не определено';
+    const targetLabel=target==='match'?'Матч':'Период';
+    const agents=(c.agents||[]).map(a=>'<tr><td>'+esc(a.name)+'</td><td>'+esc(opinion[a.initial_opinion]||a.initial_opinion)+'</td><td>'+esc(opinion[a.revised_opinion]||a.revised_opinion)+'</td><td>'+esc(a.reason||'')+'</td></tr>').join('');
+    const rounds=(c.rounds||[]).map(r=>{
+      const items=(r.items||[]).map(x=>{
+        const name=esc(x.agent_id||'координатор');
+        if(Array.isArray(x.counterarguments))return '<li><b>'+name+'</b>: встречных доводов '+Number(x.counterargument_count||0)+(x.counterarguments.length?' · '+x.counterarguments.map(y=>esc(y.agent_id)+': '+esc(y.reason)).join('; '):'')+'</li>';
+        if(x.revised!==undefined)return '<li><b>'+name+'</b>: '+esc(opinion[x.initial]||x.initial)+' → '+esc(opinion[x.revised]||x.revised)+' · '+esc(x.revision_reason||'')+'</li>';
+        if(x.opinion!==undefined)return '<li><b>'+name+'</b>: '+esc(opinion[x.opinion]||x.opinion)+' · '+esc(x.reason||'')+'</li>';
+        return '<li><b>'+name+'</b>: '+esc(x.label||x.decision||'')+' · '+esc(x.reason||'')+'</li>';
+      }).join('');
+      return '<details><summary>Раунд '+Number(r.number)+'. '+esc(r.name)+' — '+esc(r.summary||'')+'</summary><ul>'+items+'</ul></details>';
+    }).join('');
+    const history=(c.history||[]).slice(-12).map(h=>'<li>'+esc(h.at||'')+' · '+esc(h.decision||'')+' · '+esc(h.reason||'')+(h.score?' · счёт '+h.score.join(':'):'')+(h.clock?' · '+esc(h.clock):'')+'</li>').join('');
+    return '<section class="agent-council"><h3>Совет агентов · '+targetLabel+'</h3>'+
+      '<p><b>'+esc(c.decision_label||'Ожидаем анализ')+'</b> · 19 специалистов + главный координатор</p>'+
+      '<p>За: '+Number(votes.support||0)+' · против: '+Number(votes.challenge||0)+' · воздержались: '+Number(votes.abstain||0)+
+      ' · пересчётов по изменившимся входам: '+Number(c.recalculation_count||0)+'</p>'+
+      '<p>Качество данных: '+esc(qualityLabel)+' · таймер: '+(dq.timer_verified?'подтверждён':'не подтверждён')+
+      ' · статистика: '+Number(dq.statistics_available||0)+'/'+Number(dq.statistics_required||5)+
+      ' · конфликтов: '+Number(dq.source_conflicts||0)+'</p>'+
+      '<p>Допуск: '+esc(admission.status||'shadow_only')+' — '+esc(admission.reason||'не допускается к основным сигналам')+'</p>'+
+      '<p class="muted">Последний пересчёт: '+esc(c.recalculation_reason||'нет данных')+' · '+esc(c.recalculated_at_utc||'')+'</p>'+
+      '<details class="agent-council-details"><summary>Показать все 20 мнений и четыре раунда обсуждения</summary>'+
+      '<div class="table-wrap"><table><thead><tr><th>Агент</th><th>Первичное мнение</th><th>После обсуждения</th><th>Основание</th></tr></thead><tbody>'+agents+'</tbody></table></div>'+
+      rounds+'</details>'+
+      (history?'<details><summary>История пересчётов</summary><ol>'+history+'</ol></details>':'')+
+      '<p class="muted">'+esc(c.engine_disclosure||'Алгоритмический теневой анализ.')+
+      ' Совет работает в Shadow: не меняет дополнительный прогноз, основной прогноз, вероятность, допуск или Telegram-сигналы.</p></section>';
+  }
   function render(ev,match,period){
     const panel=root.document?.getElementById('learningForecast');if(!panel)return;
     let evaluations=[];
@@ -34,7 +69,7 @@
         '<p class="muted">Обучение: '+p.train_games+' матчей · историческая проверка: '+p.report.games+' · средняя ошибка '+p.report.mae.toFixed(1)+' оч.'+(finite(p.report.tempo_mae)?' · на одинаковых снимках: модель '+Number(p.report.tempo_comparable_mae??p.report.mae).toFixed(1)+' / простой темп '+p.report.tempo_mae.toFixed(1)+' оч.':'')+(p.model_scope==='universal_transfer'?' Это результаты исходной истории, не подтверждённая точность текущей лиги.':'')+'</p>'+
         '<p class="muted">'+(p.profile==='full'?'Применён профиль со статистикой бросков, потерь, подборов и командных фолов.':p.profile==='universal'?'Учитываются счёт, часы, формат, стадия игры, разница счёта и доступная динамика результативности. В начале игры прогноз предварительный.':'Применён профиль счёта, времени, прошлых периодов и недавней результативности. Расширенная статистика пока не имеет обученных весов.')+'</p>'+
         '<details><summary>Границы проверки</summary><p>Историческое воспроизведение протоколов; это не подтверждённый результат в реальном лайве. Номинальный диапазон 80%, наблюдаемое покрытие на проверке '+(p.report.interval80_coverage*100).toFixed(1)+'%. Модель '+esc(p.model_version)+'. Диапазон не является гарантией. Все прогнозы сохраняются до исходов.</p></details></div>';
-    }).join('')+'</div><p class="warn">Экспериментальная модель. Она не повышает уверенность основного сигнала автоматически.</p>';
+    }).join('')+'</div>'+['match','period'].map(t=>renderCouncil(ev.agent_council?.[t],t)).join('')+'<p class="warn">Экспериментальная модель. Она не повышает уверенность основного сигнала автоматически.</p>';
   }
   async function status(){
     const panel=root.document?.getElementById('learningStatus');if(!panel)return;
@@ -42,9 +77,28 @@
       const r=await root.fetch('/api/learning/status',{cache:'no-store'});if(!r.ok)throw new Error();const d=await r.json();
       const labels={ncaa_m:'NCAA мужчины · 2×20',ncaa_w:'NCAA женщины · 4×10',nba:'NBA · 4×12',universal:'Все лиги · прочие форматы',universal_4x10:'Все лиги · 4×10',universal_4x12:'Все лиги · 4×12',universal_2x20:'Все лиги · 2×20'};
       panel.innerHTML='<p>Версия '+esc(d.version)+' · '+esc(d.method)+'. Все новые версии работают в экспериментальном режиме.</p><div class="table-wrap"><table><thead><tr><th>Лига / цель</th><th>Обучение</th><th>Калибровочная выборка</th><th>Поздняя проверка</th><th>Ошибка / простой темп</th></tr></thead><tbody>'+Object.entries(d.cohorts||{}).map(([k,m])=>'<tr><td>'+esc(labels[k.split(':')[0]]||k)+' · '+(k.split(':')[1]==='match'?'матч':'период')+' · '+esc(m.profile)+'</td><td>'+m.train_games+'</td><td>'+m.calibration_games+'</td><td>'+m.report.games+'</td><td>'+Number(m.report.tempo_comparable_mae??m.report.mae).toFixed(1)+' / '+m.report.tempo_mae.toFixed(1)+' оч.</td></tr>').join('')+'</tbody></table></div><p>'+esc(d.learning)+'</p><p class="muted">'+esc(d.limitation)+' '+esc(d.update_error||'')+'</p>';
+      const council=d.agent_council||{};
+      panel.innerHTML+='<p>Теневой совет: '+Number(council.specialists||19)+' специалистов + координатор · '+Number(council.rounds||4)+' раунда · пересчёт каждые '+Number(council.recalculation_seconds||30)+' секунд и при изменении входов. Влияние на прогнозы и Telegram: выключено.</p>'+
+        '<p class="muted">'+esc(council.disclosure||'Алгоритмический совет; отдельные LLM/API-вызовы не подключены.')+'</p>';
       const c=d.collection||{};
       panel.innerHTML+='<p>Новые наблюдения: '+Number(c.frozen_observations||0)+' · матчей с независимо проверенным исходом: '+Number(c.independent_games||0)+'. Неподтверждённые исходы не участвуют в обучении.</p>';
       if(d.prospective_report?.length)panel.innerHTML+='<details><summary>Ошибки замороженных прогнозов в реальном лайве</summary>'+d.prospective_report.map(x=>'<p>'+esc(labels[x.cohort]||x.cohort)+' · '+esc(x.target)+' · версия '+esc(x.version)+' · матчей '+x.games+' · ошибка '+Number(x.mae).toFixed(1)+' оч.'+(finite(x.incumbent_mae)?' · на одинаковых '+x.comparable_incumbent_games+' матчах: обучаемая '+Number(x.comparable_challenger_mae).toFixed(1)+' / существующая '+Number(x.incumbent_mae).toFixed(1)+' оч.':' · сопоставимого расчёта основной модели пока нет')+(x.market?' · Brier '+(finite(x.market.brier)?Number(x.market.brier).toFixed(4):'н/д')+' · log loss '+(finite(x.market.log_loss)?Number(x.market.log_loss).toFixed(4):'н/д')+' · вероятностных оценок '+Number(x.market.games||0):'')+'</p>').join('')+'</details>';
+      let accuracy=d.agent_accuracy||{};
+      if(!Array.isArray(accuracy.per_agent)||!accuracy.per_agent.length){
+        try{
+          const accuracyResponse=await root.fetch('/api/learning/agent-accuracy',{cache:'no-store'});
+          if(accuracyResponse.ok)accuracy=await accuracyResponse.json();
+        }catch(_accuracyError){}
+      }
+      if(accuracy&&accuracy.status){
+        const percent=value=>finite(value)?(Number(value)*100).toFixed(1)+'%':'н/д';
+        const accuracyRows=(accuracy.per_agent||[]).map(a=>'<tr><td>'+esc(a.name)+'</td><td>'+Number(a.decisions||0)+'</td><td>'+Number(a.support||0)+'</td><td>'+percent(a.support_interval_coverage)+'</td><td>'+Number(a.challenge||0)+'</td><td>'+percent(a.challenge_interval_miss_rate)+'</td><td>'+percent(a.diagnostic_accuracy)+'</td></tr>').join('');
+        panel.innerHTML+='<details><summary>Историческая проверка каждого агента · завершённых матч-периодов: '+Number(accuracy.evaluated_game_periods||0)+'</summary>'+
+          '<p>'+esc(accuracy.metric||'Проверка по завершённым периодам PARI.')+'</p>'+
+          '<p>Статус: '+esc(accuracy.status||'недостаточно данных')+' · минимум для общей оценки: '+Number(accuracy.minimum_game_periods||10)+'. Это диагностическая статистика, не допуск в сигналы.</p>'+
+          '<div class="table-wrap"><table><thead><tr><th>Агент</th><th>Решений</th><th>Поддержал</th><th>Покрытие 80%</th><th>Оспорил</th><th>Промах диапазона</th><th>Диагн. точность</th></tr></thead><tbody>'+accuracyRows+'</tbody></table></div>'+
+          '<p class="muted">'+esc(accuracy.note||'Не влияет на production.')+'</p></details>';
+      }
     }catch(_e){panel.textContent='Не удалось получить статус обучаемой модели. Основные расчёты продолжают работать.';}
   }
   const api={empirical,comparable,summary,render,status};

@@ -3,6 +3,95 @@ import unittest
 import learning_service
 
 
+class AgentCouncilPersistenceTests(unittest.TestCase):
+    def test_shadow_council_is_kept_with_the_frozen_learning_observation(self):
+        import json
+        import os
+        import tempfile
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            'LEARNING_STATE_PATH': str(Path(folder) / 'learning.sqlite3')
+        }):
+            checked = datetime.now(timezone.utc).isoformat()
+            event = {
+                'id': 'council-history-event', 'sport_id': 'unknown',
+                'team1': 'A', 'team2': 'B', 'start_time': checked,
+                'period': 2, 'period_count': 4, 'period_length_seconds': 600,
+                'raw': {'team1Id': '1', 'team2Id': '2'},
+                'period_scores': [[20, 18]],
+            }
+            prediction = {
+                'status': 'shadow', 'target': 'period', 'calibrated': False,
+                'priority': False, 'model_version': 'test-v1', 'center': 90.0,
+                'expected_remaining': 20.0, 'interval80': [80.0, 100.0],
+                'profile': 'core', 'cohort': 'universal', 'model_scope': 'universal_transfer',
+                'state': {'period_elapsed': 300},
+            }
+            council = {'decision': 'mixed_opinions', 'agent_count': 20,
+                       'telegram_impact': False, 'fingerprint': 'test-fingerprint'}
+            learning_service.observe(event, checked, {'period': prediction}, {'period': council})
+            rows = learning_service.export()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['prediction']['agent_council'], council)
+
+
+class AgentAccuracyTests(unittest.TestCase):
+    def test_agent_accuracy_uses_completed_period_scores_and_latest_frozen_opinions(self):
+        import json
+        import os
+        import tempfile
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+            'LEARNING_STATE_PATH': str(Path(folder) / 'learning.sqlite3')
+        }):
+            learning_service._AGENT_ACCURACY_CACHE.update(at=0.0, value=None)
+            checked = datetime.now(timezone.utc).isoformat()
+            event = {
+                'id': 'agent-accuracy-event', 'sport_id': 'unknown',
+                'team1': 'A', 'team2': 'B', 'start_time': checked,
+                'period': 3, 'period_count': 4, 'period_length_seconds': 600,
+                'raw': {'team1Id': '1', 'team2Id': '2'},
+                'period_scores': [[20, 18], [22, 20]],
+            }
+            prediction = {
+                'status': 'shadow', 'target': 'period', 'calibrated': False,
+                'priority': False, 'model_version': 'test-v1', 'center': 50.0,
+                'expected_remaining': 10.0, 'interval80': [45.0, 55.0],
+                'profile': 'core', 'cohort': 'universal', 'model_scope': 'universal_transfer',
+                'state': {'period_elapsed': 300},
+            }
+            council = {'agents': [
+                {'id': 'supporter', 'name': 'Supporter', 'revised_opinion': 'support'},
+                {'id': 'challenger', 'name': 'Challenger', 'revised_opinion': 'challenge'},
+                {'id': 'abstainer', 'name': 'Abstainer', 'revised_opinion': 'abstain'},
+                {'id': 'coordinator', 'name': 'Coordinator', 'revised_opinion': 'coordinator'},
+            ]}
+            learning_service.observe(event, checked, {'period': prediction}, {'period': council})
+            db = learning_service.database()
+            try:
+                db.execute('INSERT OR REPLACE INTO primary_evidence VALUES (?,?,?)',
+                           ('agent-accuracy-event', 3, json.dumps({'score': [25, 24], 'source': 'PARI completed period'})))
+                db.commit()
+            finally:
+                db.close()
+
+            report = learning_service.agent_accuracy()
+            self.assertEqual(report['evaluated_game_periods'], 1)
+            by_id = {row['id']: row for row in report['per_agent']}
+            self.assertEqual(by_id['supporter']['support_hit'], 1)
+            self.assertEqual(by_id['supporter']['diagnostic_accuracy'], 1.0)
+            self.assertEqual(by_id['challenger']['challenge_miss'], 0)
+            self.assertEqual(by_id['challenger']['diagnostic_accuracy'], 0.0)
+            self.assertEqual(by_id['abstainer']['abstain'], 1)
+            self.assertNotIn('coordinator', by_id)
+
+
 class ModelAssetUrlTests(unittest.TestCase):
     def test_release_asset_url_accepts_only_repository_asset_api_urls(self):
         asset = {'url':'https://api.github.com/repos/valgvvvvv/pari-basketball-ai./releases/assets/12345'}

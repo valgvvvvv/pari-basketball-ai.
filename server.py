@@ -235,7 +235,7 @@ def health():
 @app.get('/api/version')
 def build_version():
     commit=os.environ.get('RENDER_GIT_COMMIT','')
-    return {'version':app.version, 'release':'20261204-statistics-path-v26',
+    return {'version':app.version, 'release':'20261204-shadow-council-v27',
             'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
             'delivery_version':server_signals.STATUS['delivery_version']}
 
@@ -2938,13 +2938,13 @@ def _pari_normalize_timer(event_id, timer_seconds, timer_direction, period_numbe
 
     moving = [v for v in intervals if v in ("up", "down")]
     observed = None
-    # One clean, timestamp-bounded interval is sufficient to establish the
-    # direction after a service restart. Pauses are ignored; conflicting or
-    # inconsistent movement still requires fresh agreeing evidence.
+    # A single interval is not enough: transient feed jumps and timestamp
+    # jitter can imitate a running clock. Require two consecutive, agreeing
+    # movement intervals (at least three observations in the same period).
     informative = [v for v in intervals[-4:] if v in ("up", "down", "inconsistent")]
-    if informative and informative[-1] in ("up", "down"):
-        if len(informative) == 1 or informative[-2] == informative[-1]:
-            observed = informative[-1]
+    if (len(informative) >= 2 and informative[-1] in ("up", "down")
+            and informative[-2] == informative[-1]):
+        observed = informative[-1]
     evidence_pairs = []
     for a, b in zip(history, history[1:]):
         if a["period"] != b["period"]:
@@ -4534,10 +4534,21 @@ async def _fetch_pari_live_events(catalog_only: bool = False):
                     # Its field semantics (clock/countdown/periodClock/timeRemaining)
                     # are already specific to the active period; generic timerSeconds
                     # is a cumulative match clock and must not override the period clock.
-                    normalized_timer = _pari_normalize_match_timer_against_period(
-                        timer_seconds, explicit_period, period_length_seconds,
-                        period_count, timer_paused
+                    # A cumulative timer can be normalized from one snapshot
+                    # only when the period format comes from independent, trusted
+                    # evidence (competition registry, explicit format or match centre).
+                    # A format inferred from the same timer snapshot is circular
+                    # evidence: require sequential observations in that case.
+                    independent_format = (
+                        isinstance(period_format_source, dict)
+                        and period_format_source.get("rules_version") != "event_timeline_inference"
                     )
+                    normalized_timer = None
+                    if independent_format:
+                        normalized_timer = _pari_normalize_match_timer_against_period(
+                            timer_seconds, explicit_period, period_length_seconds,
+                            period_count, timer_paused
+                        )
                     if normalized_timer is None:
                         normalized_timer = _pari_normalize_timer(
                             event.get("id"), timer_seconds, timer_direction, explicit_period,
@@ -5625,6 +5636,11 @@ def learning_status():
 def learning_export(after_cursor: int = 0, limit: int = 20000):
     return Response('\n'.join(json.dumps(r, ensure_ascii=False) for r in learning_service.export(after_cursor, limit)),
                     media_type='application/x-ndjson', headers={'Cache-Control':'no-store'})
+
+
+@app.get('/api/learning/agent-accuracy')
+def learning_agent_accuracy():
+    return learning_service.agent_accuracy()
 
 
 LIVE_BACKGROUND_REFRESH_SECONDS = 30

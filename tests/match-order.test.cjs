@@ -1,73 +1,73 @@
 const assert=require('node:assert/strict'),core=require('../static/forecast-core.js');
 const now=Date.parse('2026-11-27T12:00:00Z');
-const market=(target='quarter',line=50)=>({eventId:'a',target,period:4,line,suspended:false,pricesVerified:true,
-  overOdds:1.9,underOdds:1.9,quotedAtUtc:new Date(now).toISOString(),rulesConfirmed:true,ruleSource:'PARI',includesOvertime:false});
-const estimate=(target='quarter',line=50,p=.75)=>({target,line,pOver:p,pUnder:1-p,pPush:0,calculationAvailable:true,reasonCodes:['calibration','validation'],source:'primary'});
-const input={eventId:'a',nowMs:now,ageSeconds:10,timerVerified:true,scoreValid:true,paused:false,period:4,periodCount:4,
-  periodLengthSeconds:600,remainingSeconds:240,currentMatch:100,currentPeriod:20,markets:[market()],estimates:[estimate()]};
+const input={eventId:'a',nowMs:now,ageSeconds:10,timerVerified:true,scoreValid:true,paused:false,period:3,periodCount:4,
+  periodLengthSeconds:600,remainingSeconds:240,matchForecastReady:true,periodForecastReady:true};
 const rank=patch=>core.rankLiveMatch({...input,...patch});
-assert.equal(rank({}).tier,0);assert.equal(rank({}).probability,.75);assert.equal(rank({}).priority,false);
-assert.match(rank({}).label,/вероятность не проверена/);assert.doesNotMatch(rank({}).label,/75(?:\.0)?%|оценка/);
-assert.equal(rank({paused:true}).tier,2);assert.equal(rank({remainingSeconds:60}).tier,2);
-assert.equal(rank({remainingSeconds:600}).tier,2);assert.equal(rank({ageSeconds:91}).tier,2);
-assert.equal(rank({timerVerified:false}).tier,2);assert.equal(rank({scoreValid:false}).tier,2);
-for(const change of [{suspended:true},{suspended:null},{pricesVerified:false},{underOdds:1},{eventId:'other'},
-  {period:3},{quotedAtUtc:new Date(now-91000).toISOString()},{quotedAtUtc:new Date(now+1000).toISOString()},{line:19}]){
-  assert.equal(rank({markets:[{...market(),...change}]}).tier,2,JSON.stringify(change));
-}
-assert.equal(rank({markets:[{...market(),includesOvertime:true}]}).tier,1,'open OT line cannot use regulation probability');
-assert.equal(rank({markets:[{...market(),rulesConfirmed:false}]}).tier,1);
-assert.equal(rank({estimates:[]}).tier,1);
-assert.equal(rank({estimates:[{...estimate(),reasonCodes:['preliminary']}]}).tier,1);
-const central=rank({markets:[market('quarter',40),market('quarter',50),market('quarter',60)],
-  estimates:[estimate('quarter',40,.99),estimate('quarter',50,.6),estimate('quarter',60,.98)]});
-assert.equal(central.line,50);assert.equal(central.probability,.6,'central line is chosen before looking at probabilities');
-const mixed=rank({markets:[market(),market('match',150)],estimates:[estimate(),estimate('match',150,.82)]});
-assert.equal(mixed.target,'match');assert.equal(mixed.probability,.82);
-assert.equal(rank({period:1,remainingSeconds:30,markets:[{...market('match',150),period:1}],estimates:[estimate('match',150,.7)]}).tier,0,
-  'a late Q1 must not hide an available whole-game market');
-assert.equal(rank({markets:[{...market(),target:'half',period:2}],period:2,periodCount:2,periodLengthSeconds:1200,
-  estimates:[estimate('half',50,.72)]}).target,'half');
+assert.equal(rank({}).tier,0,'both forecast blocks with verified fresh data are top-ranked');
+assert.equal(rank({}).priority,false);
+assert.equal(rank({paused:true}).tier,1,'pause is a middle-tier caveat');
+assert.equal(rank({remainingSeconds:0}).tier,1,'period end is a middle-tier caveat');
+assert.equal(rank({remainingSeconds:600}).tier,1,'period start is a middle-tier caveat');
+assert.equal(rank({timerVerified:false}).tier,1,'unconfirmed timer is a caveat when score and format exist');
+assert.equal(rank({matchForecastReady:true,periodForecastReady:false}).tier,1,'one available forecast is middle tier');
+assert.equal(rank({matchForecastReady:false,periodForecastReady:true}).tier,1,'one available forecast is middle tier');
+assert.equal(rank({matchForecastReady:false,periodForecastReady:false}).tier,2,'no calculated forecast is bottom tier');
+assert.equal(rank({ageSeconds:91}).tier,2,'stale source is bottom tier');
+assert.equal(rank({timerVerified:false,remainingSeconds:null}).tier,2,'missing clock value is bottom tier');
+assert.equal(rank({scoreValid:false}).tier,2,'invalid score is bottom tier');
+assert.equal(rank({periodCount:null}).tier,2,'unknown competition format is bottom tier');
+assert.equal(rank({period:5}).tier,2,'period outside format is bottom tier');
+assert.equal(rank({markets:[],estimates:[]}).tier,0,'market availability does not decide forecast readiness');
+assert.equal(rank({markets:[],estimates:[]}).probability,null,'unvalidated probabilities are not used for sorting');
 const rows=[{id:'closed',tier:2,probability:.99},{id:'weak',tier:0,probability:.65},{id:'strong',tier:0,probability:.85},{id:'unknown',tier:1,probability:null}];
-assert.deepEqual(rows.sort(core.compareLiveMatches).map(x=>x.id),['strong','weak','unknown','closed']);
-assert.equal(core.compareLiveMatches({id:'a',tier:0,probability:.7},{id:'b',tier:0,probability:.7}),-1,'stable ID tie prevents random order');
-console.log('match order: open markets, pause, late periods, freshness, central line, OT and stable probability ranking OK');
-const ranks=(pa,pb,tb=0)=>[{id:'a',tier:0,probability:pa},{id:'b',tier:tb,probability:pb}];
-let state=core.stableLiveQueue(ranks(.7,.69),null,0);
-assert.deepEqual(state.ids,['a','b']);
-state=core.stableLiveQueue(ranks(.69,.7),state,45000);
-assert.deepEqual(state.ids,['a','b'],'one-point jitter must not move cards');
-state=core.stableLiveQueue(ranks(.6,.9),state,50000);
-assert.deepEqual(state.ids,['a','b'],'even large probability moves wait for the 45-second reorder window');
-state=core.stableLiveQueue(ranks(.6,.9),state,90000);
-assert.deepEqual(state.ids,['b','a']);
-state=core.stableLiveQueue(ranks(.6,.9,2),state,91000);
-assert.deepEqual(state.ids,['a','b'],'closed market demotes immediately');
-state=core.stableLiveQueue(ranks(.6,.9),state,92000);
-assert.equal(state.items.b.tier,2,'reopening is debounced');
-state=core.stableLiveQueue(ranks(.6,.9),state,111000);
-assert.equal(state.items.b.tier,2);
-state=core.stableLiveQueue(ranks(.6,.9),state,112000);
-assert.equal(state.items.b.tier,0,'only a continuously open market returns after 20 seconds');
-state=core.stableLiveQueue([{id:'a',tier:0,probability:.6}],state,120000);
-assert.deepEqual(state.ids,['a']);assert.equal(state.items.b,undefined,'removed events leave the queue state');
-console.log('stable queue: probability hysteresis, cooldown, reopening debounce and removed IDs OK');
+assert.deepEqual(rows.sort(core.compareLiveMatches).map(x=>x.id),['strong','weak','unknown','closed'],
+  'readiness tier sorts first; probability does not reorder matches');
+assert.equal(core.compareLiveMatches({id:'a',tier:0},{id:'b',tier:0}),-1,'stable ID tie prevents random order');
+console.log('match order: ready / caveat / missing-data tiers, market-independent readiness and stable ordering OK');
+let probabilityState=core.stableLiveQueue([
+  {id:'a',tier:0,probability:.60},{id:'b',tier:0,probability:.90}
+],null,0);
+assert.deepEqual(probabilityState.ids,['a','b'],'initial same-tier order is stable by ID, not probability');
+probabilityState=core.stableLiveQueue([
+  {id:'a',tier:0,probability:.40},{id:'b',tier:0,probability:.99}
+],probabilityState,30000);
+assert.deepEqual(probabilityState.ids,['a','b'],'probability changes never reshuffle matches');
 
-// 2x20-minute games must remain below four-quarter games, even when their rank changes.
+const ranks=(ta,tb)=>[{id:'a',tier:ta,formatOrder:0},{id:'b',tier:tb,formatOrder:0}];
+let state=core.stableLiveQueue(ranks(0,1),null,0);
+assert.deepEqual(state.ids,['a','b']);
+state=core.stableLiveQueue(ranks(0,0),state,10000);
+assert.deepEqual(state.ids,['a','b'],'promotion is debounced');
+assert.equal(state.items.b.tier,1);
+state=core.stableLiveQueue(ranks(0,0),state,29999);
+assert.equal(state.items.b.tier,1,'promotion waits for 20 continuous seconds');
+state=core.stableLiveQueue(ranks(0,0),state,30000);
+assert.equal(state.items.b.tier,0,'continuous readiness promotes after 20 seconds');
+state=core.stableLiveQueue(ranks(0,2),state,31000);
+assert.equal(state.items.b.tier,2,'loss of readiness demotes immediately');
+state=core.stableLiveQueue(ranks(0,0),state,32000);
+assert.equal(state.items.b.tier,2,'reopening is debounced');
+state=core.stableLiveQueue(ranks(0,0),state,52000);
+assert.equal(state.items.b.tier,0,'readiness must remain continuous before promotion');
+state=core.stableLiveQueue([{id:'a',tier:0,formatOrder:0}],state,60000);
+assert.deepEqual(state.ids,['a']);assert.equal(state.items.b,undefined,'removed events leave queue state');
+
+// 2x20-minute games remain below four-quarter games, even when their readiness is better.
 const formatRanks=[
- {id:'four-quarter',tier:2,probability:null,formatOrder:0},
- {id:'two-halves',tier:0,probability:.99,formatOrder:1}
+ {id:'four-quarter',tier:2,formatOrder:0},
+ {id:'two-halves',tier:0,formatOrder:1}
 ];
 let formatState=core.stableLiveQueue(formatRanks,null,0);
-assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'format order overrides signal tier on first render');
+assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'format order overrides readiness tier');
 formatState=core.stableLiveQueue([
- {id:'four-quarter',tier:0,probability:.65,formatOrder:0},
- {id:'two-halves',tier:2,probability:null,formatOrder:1}
+ {id:'four-quarter',tier:0,formatOrder:0},
+ {id:'two-halves',tier:2,formatOrder:1}
 ],formatState,50000);
-assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'format order persists when the halves game demotes');
-assert.equal(formatState.items['two-halves'].formatOrder,1,'demotion must not erase the format-order key');
+assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'format order persists when halves game demotes');
+assert.equal(formatState.items['two-halves'].formatOrder,1);
 formatState=core.stableLiveQueue([
- {id:'four-quarter',tier:2,probability:null,formatOrder:0},
- {id:'two-halves',tier:0,probability:.99,formatOrder:1}
+ {id:'four-quarter',tier:2,formatOrder:0},
+ {id:'two-halves',tier:0,formatOrder:1}
 ],formatState,100000);
 assert.deepEqual(formatState.ids,['four-quarter','two-halves'],'halves game cannot jump to top when it reopens');
+console.log('stable queue: debounced promotions, immediate demotions, removed IDs and 2x20 ordering OK');
