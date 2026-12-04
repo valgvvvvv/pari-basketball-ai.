@@ -89,9 +89,6 @@ def notification_policy_allows(card):
 
 def experimental_cards(result):
     """Forward robust site watchlist signals without pretending the market is verified."""
-    if not experimental_enabled():
-        STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
-        return []
     selected = []
     rejected = {}
     blocked = {'data', 'window', 'preliminary', 'probabilities', 'suspended', 'overtime', 'calibration', 'validation', 'context', 'regime', 'edge'}
@@ -303,7 +300,8 @@ def put(db, key, value):
 
 def key_for(card):
     s = card['signal']
-    identity = ['notification-v3', str(card['event']), s['target'],
+    tier = 'preliminary' if card.get('calculation_only') else 'confirmed'
+    identity = ['notification-v4', tier, str(card['event']), s['target'],
                 s['period'] if s['target'] in ('quarter', 'half') else 0, float(s['line']), s['direction']]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
