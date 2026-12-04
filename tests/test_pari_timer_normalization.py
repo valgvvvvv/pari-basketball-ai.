@@ -133,29 +133,39 @@ class PariTimerNormalizationTests(unittest.TestCase):
         self.assertTrue(result["timer_semantics_verified"])
         self.assertEqual(result["period_remaining_seconds"], 419)
 
-    def test_count_up_verified_after_one_clean_interval(self):
+    def test_single_clean_interval_does_not_verify_timer_direction(self):
         self.assertFalse(self.normalize("up", 100, 1, 1000)["timer_semantics_verified"])
         result = self.normalize("up", 130, 1, 1030)
+        self.assertFalse(result["timer_semantics_verified"])
+        self.assertEqual(result["timer_interpretation_status"], "awaiting_sequential_snapshots")
+        self.assertEqual(result["timer_snapshot_count"], 2)
+
+    def test_count_up_verified_after_two_agreeing_intervals(self):
+        self.normalize("up", 100, 1, 1000)
+        self.normalize("up", 130, 1, 1030)
+        result = self.normalize("up", 160, 1, 1060)
         self.assertTrue(result["timer_semantics_verified"])
-        self.assertEqual(result["period_elapsed_seconds"], 130)
-        self.assertEqual(result["period_remaining_seconds"], 470)
+        self.assertEqual(result["period_elapsed_seconds"], 160)
+        self.assertEqual(result["period_remaining_seconds"], 440)
 
     def test_direction_survives_quarter_reset_and_stoppage(self):
         self.normalize("transition", 100, 1, 1000)
-        self.assertTrue(self.normalize("transition", 130, 1, 1030)["timer_semantics_verified"])
-        q2 = self.normalize("transition", 8, 2, 1090)
+        self.normalize("transition", 130, 1, 1030)
+        self.assertTrue(self.normalize("transition", 160, 1, 1060)["timer_semantics_verified"])
+        q2 = self.normalize("transition", 8, 2, 1120)
         self.assertTrue(q2["timer_semantics_verified"])
         self.assertEqual(q2["timer_observed_direction"], "up")
         self.assertEqual(q2["match_elapsed_seconds"], 608)
-        stopped = self.normalize("transition", 8, 2, 1120, paused=True)
+        stopped = self.normalize("transition", 8, 2, 1150, paused=True)
         self.assertTrue(stopped["timer_semantics_verified"])
         self.assertEqual(stopped["timer_state"], "stoppage")
 
     def test_count_down_direction_and_period_reset(self):
         self.normalize("down", 590, 1, 1000)
-        result = self.normalize("down", 560, 1, 1030)
+        self.normalize("down", 560, 1, 1030)
+        result = self.normalize("down", 530, 1, 1060)
         self.assertTrue(result["timer_semantics_verified"])
-        q2 = self.normalize("down", 600, 2, 1090)
+        q2 = self.normalize("down", 600, 2, 1120)
         self.assertTrue(q2["timer_semantics_verified"])
         self.assertEqual(q2["period_elapsed_seconds"], 0)
         self.assertEqual(q2["period_remaining_seconds"], 600)
