@@ -1984,7 +1984,9 @@ async function refreshLiveMatches() {
             scoreValid:validateScoreTimeline(ev,findLiveScore(ev),findLivePeriod(ev)).valid&&ev.clock_integrity?.valid!==false,
             paused:ev.timer_paused===true,period:findLivePeriod(ev),periodCount:fmt?.periods,periodLengthSeconds:fmt?.seconds,
             currentMatch:findLiveScore(ev)?.reduce((a,b)=>a+b,0),currentPeriod:quarterForecast.current??ev.learning?.period?.state?.current??null,
-            remainingSeconds:left,markets:ev.verified_total_markets||[],estimates:[...evaluations,...learningEstimates]});
+            remainingSeconds:left,
+            matchForecastReady:forecast.ready===true&&forecast.kind!=="market_reference",
+            periodForecastReady:quarterForecast.ready===true&&quarterForecast.kind!=="market_reference"});
           allEvaluations.push(...evaluations);
           for(const [target,f] of [["Матч",forecast],[isTwentyMinuteHalves(ev)?"Тайм":"Четверть",quarterForecast]]){
             if(!f.ready||f.kind==="market_reference"){
@@ -2008,7 +2010,7 @@ async function refreshLiveMatches() {
           const researchTag=research.length?'<span class="research-signal">◉ Направление прошло сценарии риска · точность не проверена</span>':"";
           const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
-            '<span class="live-match-meta">'+escapeHtml(sortRank.label)+'</span>'+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
+            highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
   
         } catch (renderError) {
           // A failed forecast/AI submodel must not hide source facts from the card.
