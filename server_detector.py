@@ -38,20 +38,21 @@ function serverPriorityCards(data){
   const halves=info?.periods===2&&info.seconds===1200;
   const valid=info&&[2,4].includes(info.periods)&&Number.isInteger(period)&&period>=1&&period<=info.periods&&
     Number.isFinite(elapsed)&&elapsed>=0&&elapsed<info.seconds;
+  let matchMarketCount=0;
+  try { matchMarketCount=typeof getMatchTotalLines==='function'?(getMatchTotalLines(ev)||[]).length:0; } catch (_) {}
   coverage.eventsProcessed++;
   if(!info||![2,4].includes(info.periods))coverage.unconfirmedFormats++;
   if(!clock||!Number.isFinite(elapsed)||ev.timer_semantics_verified!==true)coverage.unverifiedClocks++;
-  const matchWindow=valid&&info.periods===4&&period===4&&elapsed>=120;
+  const matchWindow=valid&&info.periods===4&&period===4&&elapsed>=120&&matchMarketCount>0;
   // Use a small seeded preview outside the actionable Q4 window and retain
-  // 100,000 draws only at the Q4 watchlist horizon. Early forecasts remain
-  // calculation-only because evaluateSignals marks them outside the robust window.
-  const match=valid?automaticForecast(ev,{simulations:matchWindow?100000:5000}):
+  // 25,000 deterministic draws only when a compatible match market can actually
+  // be evaluated. Early forecasts remain calculation-only; quarter probability
+  // calculation is analytic and does not inherit this preview sample size.
+  const match=valid?automaticForecast(ev,{simulations:matchWindow?25000:1000}):
     {ready:false,reason:'Не подтверждён формат или таймер'};
   const quarter=automaticQuarterForecast(ev,match); // Cheap analytic calculation also retains rejected period checkpoints.
   if(match.ready)coverage.eventsWithMatchForecast++;else coverage.eventsWithoutMatchForecast++;
   if(quarter.ready)coverage.eventsWithPeriodForecast++;else coverage.eventsWithoutPeriodForecast++;
-  let matchMarketCount=0;
-  try { matchMarketCount=typeof getMatchTotalLines==='function'?(getMatchTotalLines(ev)||[]).length:0; } catch (_) {}
   const periodMarketCount=Array.isArray(quarter.market_lines)?quarter.market_lines.length:0;
   const periodProbabilityCount=Array.isArray(quarter.lines)?quarter.lines.length:0;
   const verifiedPeriodMarketCount=(Array.isArray(ev.verified_total_markets)?ev.verified_total_markets:[])
