@@ -72,16 +72,28 @@ def record(evaluations, source_hash):
     db = connect()
     identities = []
     try:
+        snapshots = {}
+        forecasts = []
+        event_snapshot_cache = {}
         for row in evaluations:
             payload = {**row, 'model_source_sha256': source_hash, 'journal_schema': 1}
             raw = payload.pop('source_event_snapshot', {})
-            raw_hash = digest(raw)
-            db.execute('INSERT OR IGNORE INTO snapshots VALUES (?,?)', (raw_hash, zlib.compress(packed(raw).encode(), 6)))
+            snapshot_key = (str(row.get('event_id')), str(row.get('snapshot_id')))
+            cached = event_snapshot_cache.get(snapshot_key)
+            if cached is None:
+                raw_text = packed(raw)
+                raw_bytes = raw_text.encode()
+                cached = (hashlib.sha256(raw_bytes).hexdigest(), zlib.compress(raw_bytes, 6))
+                event_snapshot_cache[snapshot_key] = cached
+            raw_hash, compressed = cached
+            snapshots.setdefault(raw_hash, compressed)
             payload['source_snapshot_sha256'] = raw_hash
-            identity = digest(payload)
+            payload_text = packed(payload)
+            identity = hashlib.sha256(payload_text.encode()).hexdigest()
             identities.append(identity)
-            db.execute('INSERT OR IGNORE INTO forecasts VALUES (?,?,?,?)',
-                       (identity, str(row['event_id']), row['captured_at_utc'], packed(payload)))
+            forecasts.append((identity, str(row['event_id']), row['captured_at_utc'], payload_text))
+        db.executemany('INSERT OR IGNORE INTO snapshots VALUES (?,?)', snapshots.items())
+        db.executemany('INSERT OR IGNORE INTO forecasts VALUES (?,?,?,?)', forecasts)
         db.commit()
         return identities
     finally:
