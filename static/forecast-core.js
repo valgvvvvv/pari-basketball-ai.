@@ -349,20 +349,18 @@
     const fresh=Number.isFinite(input.ageSeconds)&&input.ageSeconds>=0&&input.ageSeconds<=90;
     const validFormat=Number.isFinite(length)&&length>0&&[2,4].includes(count)&&Number.isInteger(period)&&period>=1&&period<=count;
     const validClock=Number.isFinite(left)&&left>=0&&left<=length;
-    if(!fresh||input.scoreValid!==true||!validFormat)return fallback(2);
-    if(!validClock)return fallback(2);
-    if(input.paused===true||left<=60||left===length)return fallback(2);
+    if(!fresh||input.scoreValid!==true||!validFormat||!validClock||input.timerVerified!==true)return fallback(4);
+    if(input.matchForecastReady!==true&&input.periodForecastReady!==true)return fallback(4);
+    if(input.paused===true||left===0||left===length)return fallback(2);
     const openMarkets=(input.markets||[]).filter(m=>m.suspended!==true&&Number.isFinite(Number(m.line))&&Number(m.overOdds)>1&&Number(m.underOdds)>1);
-    const actionable=openMarkets.some(m=>(m.target==='quarter'||m.target==='half')?Number(m.period)===period:m.target==='match');
-    if(!actionable)return fallback(2);
-    // Sorting is about forecast readiness, not market availability or an
-    // uncalibrated probability. A missing/uncertain clock is a caveat tier.
-    if(input.timerVerified!==true)return fallback(1);
-    const matchReady=input.matchForecastReady===true;
-    const periodReady=input.periodForecastReady===true;
-    if(matchReady&&periodReady)return fallback(0);
-    if(matchReady||periodReady)return fallback(1);
-    return fallback(2);
+    const elapsed=length-left;
+    const periodMarket=openMarkets.some(m=>m.target==='quarter'&&Number(m.period)===period);
+    const matchMarket=openMarkets.some(m=>m.target==='match');
+    if((periodMarket&&input.periodForecastReady===true&&elapsed>=240&&elapsed<=480)||
+       (matchMarket&&input.matchForecastReady===true&&count===4&&period===4&&elapsed>=120&&left>60))return fallback(0);
+    if(left<=60)return fallback(3);
+    if(periodMarket||matchMarket)return fallback(1);
+    return fallback(3);
   }
   function compareLiveMatches(a,b){return (a.formatOrder??0)-(b.formatOrder??0)||a.tier-b.tier||(a.id<b.id?-1:a.id>b.id?1:0);}
   function stableLiveQueue(ranks,previous,nowMs){
