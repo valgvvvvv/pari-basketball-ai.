@@ -25,7 +25,7 @@ class SharedRefreshTests(unittest.IsolatedAsyncioTestCase):
             patch.object(server, '_ARCHIVE_LOCK', asyncio.Lock()),
             patch.object(server, '_fetch_pari_live_events', self.fetch),
             patch.object(server, '_archive_save_events', Mock(return_value=(1, 1))),
-            patch.object(server, 'archive_recent', Mock(return_value={'events': {'g': []}})),
+            patch.object(server, '_rolling_live_history', Mock(return_value={'events': {'g': []}})),
             patch.object(server.server_signals, 'process', self.process),
             patch.object(server.server_signals, 'queue_notifications'),
             patch.object(server, 'emit_diagnostic')]
