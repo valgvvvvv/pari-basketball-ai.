@@ -5280,6 +5280,23 @@ async def _refresh_live_for_api():
 
 _LIVE_REFRESH_LOCK = asyncio.Lock()
 _LEARNING_PERSIST_TASK = None
+_LIVE_ROLLING_HISTORY = {}
+
+
+def _rolling_live_history(data):
+    now = datetime.now(timezone.utc)
+    active = {str(e.get('id')) for e in data.get('events', [])}
+    cutoff = (now - timedelta(minutes=10)).isoformat()
+    for identity in list(_LIVE_ROLLING_HISTORY):
+        if identity not in active:
+            del _LIVE_ROLLING_HISTORY[identity]
+    for event in data.get('events', []):
+        identity = str(event.get('id'))
+        rows = [r for r in _LIVE_ROLLING_HISTORY.get(identity, []) if r['captured_at'] >= cutoff]
+        rows.append({'captured_at': now.isoformat(), 'period': event.get('period'),
+                     'clock': event.get('clock'), 'score': copy.deepcopy(event.get('score'))})
+        _LIVE_ROLLING_HISTORY[identity] = rows[-150:]
+    return {'events': copy.deepcopy(_LIVE_ROLLING_HISTORY)}
 
 
 async def _persist_learning_snapshot(data, histories):
@@ -5301,20 +5318,14 @@ async def _refresh_live_snapshot():
         data = await _fetch_pari_live_events(catalog_only=False)
         fetched = asyncio.get_running_loop().time()
         if data.get("ok") and data.get("connected"):
-            async with _ARCHIVE_LOCK:
-                count, saved = await asyncio.to_thread(_archive_save_events, data)
+            count, saved = len(data.get('events', [])), 0
             try:
-                ids = ','.join(str(e.get('id')) for e in data.get('events', []))
-                history = await asyncio.to_thread(archive_recent, 10, ids)
+                history = _rolling_live_history(data)
                 detector_result = await server_signals.process(data, history['events'], publish=False)
                 # Calculate the challenger before delivery review, but persist its
                 # experimental history after the Telegram queue has been released.
                 await asyncio.to_thread(learning_service.attach, data, history['events'], False)
                 server_signals.queue_notifications(data, detector_result)
-                global _LEARNING_PERSIST_TASK
-                if _LEARNING_PERSIST_TASK is None or _LEARNING_PERSIST_TASK.done():
-                    _LEARNING_PERSIST_TASK = asyncio.create_task(
-                        _persist_learning_snapshot(copy.deepcopy(data), copy.deepcopy(history['events'])))
                 data['recent_snapshots_by_event'] = history['events']
             except Exception as exc:
                 server_signals.STATUS['error'] = type(exc).__name__

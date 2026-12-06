@@ -1837,17 +1837,18 @@ async function refreshLiveMatches() {
   let pariFeedFailure = null;
   try {
     const controller = new AbortController();
-    const requestTimeout = setTimeout(() => controller.abort(), 50000);
+    const requestTimeout = setTimeout(() => controller.abort(), 12000);
     let response;
     try {
       response = await fetch("/api/pari/live", {cache:"no-store", signal:controller.signal});
+      response.parsedBody = await response.json();
     } catch (error) {
       if (controller.signal.aborted) throw new Error("PARI API не ответил за 50 секунд");
       throw error;
     } finally {
       clearTimeout(requestTimeout);
     }
-    const data = await response.json();
+    const data = response.parsedBody;
     if (!response.ok || !data.ok) {
       pariFeedFailure = data;
       throw new Error(data.error || "Источник PARI недоступен");
@@ -1926,7 +1927,6 @@ async function refreshLiveMatches() {
           const details = [ev.gender==="women"?"Женский матч":null, ev.league || ev.sport_name, score, eventPeriod(ev), eventClock(ev), snapshotAgeLabel, statsLabel].filter(Boolean).map(escapeHtml).join(" · ");
           const forecast = automaticForecast(ev);
           const quarterForecast = automaticQuarterForecast(ev,forecast);
-          const aiAnalysis = aiModelAnalysis(ev,forecast,quarterForecast);
           let forecastHtml = "";
           if (forecast.ready) {
             const estimate = forecast.estimate;
