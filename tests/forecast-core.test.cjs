@@ -191,7 +191,7 @@ historySandbox.saveAnalysisHistory({...historyEvent,feed_checked_at_utc:'2026-12
 assert.equal(JSON.parse(historyStore.get('pari-analysis-history-v1')).length,2,'a new source observation remains append-only even with the same score');
 assert.ok(appSource.includes('forecastStatus:estimate||quarter?.ready?"calculated":"not_available"'), "history must distinguish snapshot from forecast availability");
 assert.ok(htmlSource.includes("20261204-shadow-council-v27"), "readiness fix must bump frontend cache");
-assert.ok(htmlSource.includes("confirmedIndependentMatches") && htmlSource.includes("Учтены только независимо подтверждённые исходы"), "quality panel must distinguish independently confirmed outcomes from unvalidated model accuracy");
+assert.ok(!htmlSource.includes('id="archive"')&&!htmlSource.includes('id="history"'), 'removed archive panels must stay absent');
 assert.ok(archivePublisherSource.startsWith("import hashlib"), "permanent archive publisher must import hashlib before calculating checksums");
 assert.ok(archiveCollectorSource.includes("contract.snapshot_id = row.snapshot_id") && archiveCollectorSource.includes("contract.contract_id = crypto.createHash"), "all prediction blocks from one source update must share snapshot_id; target identity uses contract_id");
 assert.ok(archiveCollectorSource.includes('registryText.includes("Недоступны / отключены:")'), "browser acceptance must verify disabled tools remain accessible in the shared registry");
@@ -457,14 +457,14 @@ console.log('input validation regressions: OK');
     clearTimeout:id=>timers.delete(id)};
   const start=appSource.indexOf('async function refreshLiveMatches()');
   const end=appSource.indexOf('if ($("refreshLiveMatches"))',start);
-  vm.runInNewContext('let liveRefreshInFlight=false;const LIVE_REFRESH_INTERVAL_MS=5000;'+
+  vm.runInNewContext('let lastLiveRefreshStartedAt=0;let liveRefreshInFlight=false;const LIVE_REFRESH_INTERVAL_MS=10000;'+
     'let nextLiveRefreshDelay=5000;let liveRefreshTimer=null;'+appSource.slice(start,end)+
     ';this.refresh=refreshLiveMatches;',sandbox);
   const first=sandbox.refresh();await sandbox.refresh();
   assert.equal(calls,1,'concurrent triggers must not stack requests');
   now=3500;rejectRequest(new Error('transport unavailable'));await first;
   assert.equal(timers.size,1,'only one automatic refresh must remain');
-  assert.equal([...timers.values()][0].delay,1500,'response time counts toward the five-second cadence');
+  assert.equal([...timers.values()][0].delay,6500,'response time counts toward the ten-second cadence');
   const manual=sandbox.refresh();
   assert.equal(timers.size,1,'manual refresh cancels pending poll, leaving only its watchdog');
   now=20000;rejectRequest(new Error('slow transport'));await manual;
