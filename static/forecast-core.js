@@ -350,14 +350,13 @@
     const validFormat=Number.isFinite(length)&&length>0&&[2,4].includes(count)&&Number.isInteger(period)&&period>=1&&period<=count;
     const validClock=Number.isFinite(left)&&left>=0&&left<=length;
     if(!fresh||input.scoreValid!==true||!validFormat||!validClock||input.timerVerified!==true)return fallback(4);
-    if(input.matchForecastReady!==true&&input.periodForecastReady!==true)return fallback(4);
     if(input.paused===true||left===0||left===length)return fallback(2);
     const openMarkets=(input.markets||[]).filter(m=>m.suspended!==true&&Number.isFinite(Number(m.line))&&Number(m.overOdds)>1&&Number(m.underOdds)>1);
     const elapsed=length-left;
     const periodMarket=openMarkets.some(m=>m.target==='quarter'&&Number(m.period)===period);
     const matchMarket=openMarkets.some(m=>m.target==='match');
-    if((periodMarket&&input.periodForecastReady===true&&elapsed>=240&&elapsed<=480)||
-       (matchMarket&&input.matchForecastReady===true&&count===4&&period===4&&elapsed>=120&&left>60))return fallback(0);
+    if((periodMarket&&elapsed>=240&&elapsed<=480)||
+       (matchMarket&&count===4&&period===4&&elapsed>=120&&left>60))return fallback(0);
     if(left<=60)return fallback(3);
     if(periodMarket||matchMarket)return fallback(1);
     return fallback(3);
@@ -388,7 +387,7 @@
     const selected=[];
     for(const target of ['quarter','half','match']){
       const rows=(evaluations||[]).filter(x=>x.target===target&&x.calculationAvailable===true&&
-        !x.reasonCodes.some(r=>['data','preliminary','probabilities','rules','overtime','prices','quote','suspended'].includes(r)))
+        Number.isFinite(x.probability)&&!x.reasonCodes.some(r=>['data','probabilities','suspended'].includes(r)))
         .sort((a,b)=>a.line-b.line);
       if(rows.length)selected.push({...rows[Math.floor((rows.length-1)/2)],role:'model_calculation',priority:false,calibrated:false});
     }
