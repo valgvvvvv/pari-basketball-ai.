@@ -5318,6 +5318,10 @@ async def _refresh_live_snapshot():
         data = await _fetch_pari_live_events(catalog_only=False)
         fetched = asyncio.get_running_loop().time()
         if data.get("ok") and data.get("connected"):
+            # Source facts are ready now. Do not hold the browser behind the
+            # signal lifecycle/model pipeline; Telegram still uses its full gates.
+            globals()['_PUBLISHED_LIVE_SNAPSHOT'] = {
+                'saved_at': time.time(), 'data': copy.deepcopy(data)}
             count, saved = len(data.get('events', [])), 0
             try:
                 history = _rolling_live_history(data)

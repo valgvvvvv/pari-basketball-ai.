@@ -257,6 +257,10 @@ def observe(events):
     finally:
         db.close()
     for row in rows():
+        # Final/completed-period receipts are immutable until a dedicated final
+        # protocol check; do not reopen SQLite for every old win on every tick.
+        if row.get('result') and row['result'].get('evidence', {}).get('basis') != 'primary_threshold_crossed':
+            continue
         # Result processing is deliberately delayed per immutable forecast,
         # even when the next-period score is already visible.
         if now_ts() - row['sent_at'] < 30 * 60:

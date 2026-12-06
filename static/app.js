@@ -1762,7 +1762,7 @@ window.addEventListener("keydown",event=>{
   if(["ArrowUp","ArrowDown","PageUp","PageDown","Home","End"," "].includes(event.key))userScrollIntentVersion++;
 });
 let liveRefreshInFlight = false;
-const LIVE_REFRESH_INTERVAL_MS = 10000;
+const LIVE_REFRESH_INTERVAL_MS = 5000;
 let lastLiveRefreshStartedAt = 0;
 let lastRenderedLiveStamp=null,liveQueueState=null;
 const liveCardMarkup=new Map();
