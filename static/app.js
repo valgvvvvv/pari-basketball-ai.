@@ -2130,8 +2130,6 @@ async function refreshResearchStatus(){
     if($("researchJournalStatus"))$("researchJournalStatus").textContent='Журнал недоступен; результаты не подтверждены этим запросом.';
   }
 }
-refreshResearchStatus();
-setInterval(refreshResearchStatus,60000);
 async function refreshResearchMetrics(){
   try{
     const response=await fetch('/api/research/metrics',{cache:'no-store'});
@@ -2183,8 +2181,6 @@ async function refreshBuildVersion(){
   }catch(_){el.textContent='Сборка не определена';}
 }
 refreshBuildVersion();
-refreshResearchMetrics();
-setInterval(refreshResearchMetrics,60000);
 async function refreshServerArchiveStatus(){
   const set=(id,value)=>{const el=$(id);if(el)el.textContent=value;};
   try{
@@ -2216,4 +2212,3 @@ if($("clearServerArchive"))$("clearServerArchive").addEventListener("click",asyn
   }catch(error){window.alert("Не удалось очистить базу: "+error.message);}
 });
 
-refreshServerArchiveStatus();

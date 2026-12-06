@@ -4,12 +4,6 @@ on:
   # The detector already wakes the free Render service every five minutes.
   # Chain collection to that successful/failed completion instead of relying
   # on a second independent cron schedule.
-  workflow_run:
-    workflows: ["Signal Telegram detector"]
-    types: [completed]
-    branches: [main]
-  schedule:
-    - cron: "23 0 * * *"
   workflow_dispatch:
     inputs:
       mode:
