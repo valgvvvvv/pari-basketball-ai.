@@ -1762,7 +1762,8 @@ window.addEventListener("keydown",event=>{
   if(["ArrowUp","ArrowDown","PageUp","PageDown","Home","End"," "].includes(event.key))userScrollIntentVersion++;
 });
 let liveRefreshInFlight = false;
-const LIVE_REFRESH_INTERVAL_MS = 5000;
+const LIVE_REFRESH_INTERVAL_MS = 10000;
+let lastLiveRefreshStartedAt = 0;
 let lastRenderedLiveStamp=null,liveQueueState=null;
 const liveCardMarkup=new Map();
 function patchLiveMatchCards(cards){
@@ -1828,6 +1829,7 @@ async function refreshLiveMatches() {
   liveRefreshTimer = null;
   nextLiveRefreshDelay = LIVE_REFRESH_INTERVAL_MS;
   const refreshStartedAt = Date.now();
+  lastLiveRefreshStartedAt = refreshStartedAt;
   liveRefreshInFlight = true;
   const refreshScrollY = window.scrollY;
   const scrollIntentAtStart = userScrollIntentVersion;
@@ -2112,6 +2114,15 @@ async function refreshLiveMatches() {
   }
 }
 if ($("refreshLiveMatches")) $("refreshLiveMatches").addEventListener("click", refreshLiveMatches);
+// Recover if a browser throttles or loses the chained timer while backgrounded.
+setInterval(()=>{
+  if(document.visibilityState==='visible'&&!liveRefreshInFlight&&
+     Date.now()-lastLiveRefreshStartedAt>=LIVE_REFRESH_INTERVAL_MS)refreshLiveMatches();
+},1000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&Date.now()-lastLiveRefreshStartedAt>=LIVE_REFRESH_INTERVAL_MS)refreshLiveMatches();
+});
+window.addEventListener('online',()=>refreshLiveMatches());
 refreshLiveMatches();
 renderAnalysisHistory();
 if ($("clearHistory")) $("clearHistory").addEventListener("click", clearAnalysisHistory);
