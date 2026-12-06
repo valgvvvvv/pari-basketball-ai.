@@ -1986,7 +1986,8 @@ async function refreshLiveMatches() {
             currentMatch:findLiveScore(ev)?.reduce((a,b)=>a+b,0),currentPeriod:quarterForecast.current??ev.learning?.period?.state?.current??null,
             remainingSeconds:left,
             matchForecastReady:forecast.ready===true&&forecast.kind!=="market_reference",
-            periodForecastReady:quarterForecast.ready===true&&quarterForecast.kind!=="market_reference"});
+            periodForecastReady:quarterForecast.ready===true&&quarterForecast.kind!=="market_reference",
+            markets:ev.verified_total_markets||[]});
           allEvaluations.push(...evaluations);
           for(const [target,f] of [["Матч",forecast],[isTwentyMinuteHalves(ev)?"Тайм":"Четверть",quarterForecast]]){
             if(!f.ready||f.kind==="market_reference"){
@@ -2000,7 +2001,7 @@ async function refreshLiveMatches() {
           const calculated=window.PARIForecastCore.selectCalculatedDirections(evaluations);
           const preview=calculated[0];
           forecastHtml+='<span class="live-match-meta forecast-pending">'+(preview?
-            'Расчётное направление: '+escapeHtml((preview.target==='match'?'Матч без ОТ':livePeriodLabel(ev,preview.period))+' · '+preview.direction+' '+preview.line)+' · оценка не калибрована':
+            'Расчётное направление: '+escapeHtml((preview.target==='match'?'Матч без ОТ':livePeriodLabel(ev,preview.period))+' · '+preview.direction+' '+preview.line)+' · оценка модели '+(preview.probability*100).toFixed(1)+'% · не калибрована':
             ((calculationDataStatus(forecast,'match').requiredStatisticsReady||calculationDataStatus(quarterForecast,'period').requiredStatisticsReady)?'Расчёт готов; нет подходящей линии для отображения направления':'Расчёт ожидает входные данные'))+
             ' · уверенный допуск: '+escapeHtml(first?.reasons?.[0]||'нет пригодной линии')+' · открыть разбор →</span>';
           // Re-evaluate locally too: an older server response must not bypass current quality gates.
@@ -2010,7 +2011,7 @@ async function refreshLiveMatches() {
           const researchTag=research.length?'<span class="research-signal">◉ Направление прошло сценарии риска · точность не проверена</span>':"";
           const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
-            highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
+            (preview?'<span class="research-signal">'+escapeHtml(preview.direction+' '+preview.line)+' · '+(preview.probability*100).toFixed(1)+'% · оценка модели</span>':'')+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
   
         } catch (renderError) {
           // A failed forecast/AI submodel must not hide source facts from the card.

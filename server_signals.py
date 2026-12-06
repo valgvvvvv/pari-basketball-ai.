@@ -458,6 +458,7 @@ async def deliver(cards, current_only=False):
                 root = min(previous, key=lambda r: r['sent_at']) if previous else None
                 card = {**card, 'update': bool(previous) or get(db, 'exposure:' + exposure_key(card)) == '1'}
                 sent_at = time.time()
+                rendered = None
                 message_text = message_for(card)
                 try:
                     audit_delivery(card, 'attempt')
@@ -467,9 +468,13 @@ async def deliver(cards, current_only=False):
                                                  'original_text': message_text}, 'result': None}
                         shared = [r for r in records if r['message_id'] == root['message_id']]
                         rendered = lifecycle.group_text(shared+[candidate])
-                        await telegram('editMessageText', chat_id=int(os.environ['SIGNAL_CHAT_ID']),
-                                       message_id=root['message_id'], text=rendered,
-                                       link_preview_options={'is_disabled': True})
+                        try:
+                            await telegram('editMessageText', chat_id=int(os.environ['SIGNAL_CHAT_ID']),
+                                           message_id=root['message_id'], text=rendered,
+                                           link_preview_options={'is_disabled': True})
+                        except Exception as exc:
+                            if 'message is not modified' not in str(exc).lower():
+                                raise
                         result = {'message_id': root['message_id'], 'date': sent_at}
                     else:
                         result = await say(message_text)
@@ -497,7 +502,9 @@ async def deliver(cards, current_only=False):
                         'message_id': result.get('message_id') if isinstance(result, dict) else None,
                         'sent_at': result.get('date', sent_at) if isinstance(result, dict) else sent_at,
                         'payload': {'event': str(card['event']), 'teams': card['teams'],
-                                    'signal': card['signal'], 'origin': card.get('origin', {})},
+                                    'signal': card['signal'], 'origin': card.get('origin', {}),
+                                    'original_text': message_text, 'entry_state': card.get('entry_state'),
+                                    'delivery_review': card.get('delivery_review')},
                         'result': None,
                     })
                     if root:
@@ -706,8 +713,6 @@ async def results_once():
             STATUS.pop('lifecycle_error', None)
     # Slow external final-result lookups must not hold the Telegram edit/send
     # lock. Only rendering and editing shared match messages are serialized.
-    async with FINAL_CHECK_LOCK:
-        STATUS['final_check_diagnostics'] = await signal_results.check_finals() or {}
     records = await asyncio.to_thread(lifecycle.rows)
     try:
         import forecast_journal
@@ -750,6 +755,12 @@ async def results_once():
         counts[key] = counts.get(key, 0)+1
     STATUS['result_counts'] = counts
     STATUS['results_checked_at_utc'] = datetime.now(timezone.utc).isoformat()
+    # Publish already confirmed live-period outcomes before slow final lookups.
+    # Newly found protocols wake the next edit pass immediately.
+    async with FINAL_CHECK_LOCK:
+        STATUS['final_check_diagnostics'] = await signal_results.check_finals() or {}
+    if any(STATUS['final_check_diagnostics'].get(k, 0) for k in ('primary_settled', 'secondary_settled')):
+        RESULT_WAKE.set()
 
 
 async def daily_report_once(now=None):

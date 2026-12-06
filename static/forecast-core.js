@@ -343,7 +343,7 @@
   }
   function rankLiveMatch(input){
     const id=String(input.eventId??'');
-    const formatOrder=input.periodCount===2&&input.periodLengthSeconds===1200?1:0;
+    const formatOrder=0;
     const fallback=tier=>({id,formatOrder,tier,probability:null,calibrated:false,priority:false});
     const left=input.remainingSeconds,length=input.periodLengthSeconds,period=input.period,count=input.periodCount;
     const fresh=Number.isFinite(input.ageSeconds)&&input.ageSeconds>=0&&input.ageSeconds<=90;
@@ -351,7 +351,10 @@
     const validClock=Number.isFinite(left)&&left>=0&&left<=length;
     if(!fresh||input.scoreValid!==true||!validFormat)return fallback(2);
     if(!validClock)return fallback(2);
-    if(input.paused===true||left===0||left===length)return fallback(1);
+    if(input.paused===true||left<=60||left===length)return fallback(2);
+    const openMarkets=(input.markets||[]).filter(m=>m.suspended!==true&&Number.isFinite(Number(m.line))&&Number(m.overOdds)>1&&Number(m.underOdds)>1);
+    const actionable=openMarkets.some(m=>(m.target==='quarter'||m.target==='half')?Number(m.period)===period:m.target==='match');
+    if(!actionable)return fallback(2);
     // Sorting is about forecast readiness, not market availability or an
     // uncalibrated probability. A missing/uncertain clock is a caveat tier.
     if(input.timerVerified!==true)return fallback(1);
