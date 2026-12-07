@@ -46,6 +46,7 @@ jobs:
           SIGNAL_DATA_DIR: ${{ github.workspace }}/.signal-state
         run: python3 signal-bot/lifecycle_sync.py
       - name: Wake and check the server delivery loop
+        if: github.event_name != 'workflow_dispatch'
         env:
           SIGNAL_BOT_TOKEN: ${{ secrets.SIGNAL_BOT_TOKEN }}
           SIGNAL_CHAT_ID: ${{ secrets.SIGNAL_CHAT_ID }}
@@ -60,3 +61,10 @@ jobs:
         with:
           path: .signal-state
           key: signal-state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Export private signal audit checkpoint
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-signal-audit
+          path: .signal-state/lifecycle.json
+          retention-days: 1
