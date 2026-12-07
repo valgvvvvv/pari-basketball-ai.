@@ -150,9 +150,24 @@ def final_evidence(row, result, primary):
         if len(observed_periods) < number:
             return None
         corroborated = observed_periods[number-1]
-    if actual != corroborated:
+    observed_periods = primary.get('period_scores') or []
+    current_period = primary.get('period')
+    if not isinstance(current_period,int) or current_period<1:
         return None
-    return {'score': actual, 'source': 'PARI protocol + ScoreBasketball finished result',
+    # A primary snapshot captured before the final is a lower bound for its
+    # current period, not an expectation that its unfinished score equals final.
+    # Earlier completed periods must still match exactly, for both teams.
+    if not observed_periods or not all(life.checked_pair(q) for q in observed_periods):
+        return None
+    if life.checked_pair(primary.get('score')) and [sum(q[j] for q in observed_periods) for j in (0,1)] != primary['score']:
+        return None
+    for index, observed in enumerate(observed_periods):
+        if index>=len(periods):return None
+        if index+1<current_period:
+            if observed!=periods[index]:return None
+        elif any(a>b for a,b in zip(observed,periods[index])):
+            return None
+    return {'score': actual, 'source': 'PARI identity and observed periods + ScoreBasketball finished protocol',
             'source_url': result.get('url'), 'basis': 'final_protocol_corroborated_by_primary',
             'observed_at': primary.get('feed_checked_at_utc')}
 

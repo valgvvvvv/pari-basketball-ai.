@@ -43,3 +43,11 @@ class AuditBufferTests(unittest.TestCase):
         b.import_state(checkpoint)
         self.assertEqual(b.status()['selected'],1)
         self.assertEqual(b.export_state()['events']['a']['snapshots'],checkpoint['events']['a']['snapshots'])
+
+    def test_completed_quarter_targets_ready_without_whole_game_final(self):
+        b.select('a')
+        b.update_results([{'payload':{'event':'a'},'result':{'state':'won','evidence':{'basis':'primary_completed_period'}}}])
+        self.assertEqual(b.status()['complete'],1)
+        self.assertEqual(b.status()['match_finals'],0)
+        b.update_results([{'payload':{'event':'a'},'result':None}])
+        self.assertEqual(b.status()['complete'],0)

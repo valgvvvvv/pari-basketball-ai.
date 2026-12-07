@@ -250,6 +250,17 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         for change in ({'final': False}, {'id': 'other'}, {'score': [95, 90]}, {'teams': ['Б', 'А']}):
             self.assertIsNone(final_evidence(r, {**final, **change}, primary))
 
+    def test_final_protocol_accepts_coherent_earlier_partial_period(self):
+        r=self.save()
+        primary=event(period=2)
+        primary.update(period_count=4,period_scores=[[20,20],[10,8]],score=[30,28])
+        final={'id':'42','final':True,'teams':['А','Б'],'periods':[[20,20],[20,18],[15,15],[10,10]],'score':[65,63],'url':'https://scorebasketball.ru/match/test/'}
+        self.assertEqual(final_evidence(r,final,primary)['score'],[20,18])
+        bad=deepcopy(primary);bad['period_scores'][0]=[19,21]
+        self.assertIsNone(final_evidence(r,final,bad))
+        bad=deepcopy(primary);bad.update(period_scores=[[20,20],[21,8]],score=[41,28])
+        self.assertIsNone(final_evidence(r,final,bad))
+
     def test_parser_requires_published_final_class_and_preserves_periods(self):
         p = ResultsParser(); p.feed('<article class="mrow is-fin" data-id="42"><span class="tn">А</span><span class="tn">Б</span><div class="m-per">20:18, 20:18</div><div class="m-score"><b>40</b><b>36</b></div><a class="m-link" href="/match/a-b/"></a></article>')
         self.assertTrue(p.rows['42']['final'])

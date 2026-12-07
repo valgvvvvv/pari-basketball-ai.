@@ -48,9 +48,12 @@ def update_results(rows):
     with _LOCK:
         for identity, item in _STATE['events'].items():
             matching = [r for r in rows if r['payload']['event'] == identity]
-            # A settled early quarter alone does not establish match completion.
+            # Audit readiness concerns the immutable forecast targets. Keep
+            # whole-match final confirmation separate from completed quarters.
             final_bases = {'primary_explicit_finished_protocol', 'final_protocol_corroborated_by_primary'}
-            item['complete'] = bool(matching) and all((r.get('result') or {}).get('state') in ('won','lost','push') for r in matching) and any((r.get('result') or {}).get('evidence', {}).get('basis') in final_bases for r in matching)
+            allowed = final_bases | {'primary_completed_period'}
+            item['complete'] = bool(matching) and all((r.get('result') or {}).get('state') in ('won','lost','push') and (r.get('result') or {}).get('evidence',{}).get('basis') in allowed for r in matching)
+            item['match_final_confirmed'] = any((r.get('result') or {}).get('evidence', {}).get('basis') in final_bases for r in matching)
 
 
 def export_state():
@@ -95,5 +98,6 @@ def status():
     with _LOCK:
         return {'generation': _STATE['generation'], 'selected': len(_STATE['events']),
                 'complete': sum(e['complete'] for e in _STATE['events'].values()),
+                'match_finals': sum(bool(e.get('match_final_confirmed')) for e in _STATE['events'].values()),
                 'limit': MAX_EVENTS, 'capture_limited': sum(e['capture_limited'] for e in _STATE['events'].values()),
                 'ready': len(_STATE['events']) == MAX_EVENTS and all(e['complete'] for e in _STATE['events'].values())}
