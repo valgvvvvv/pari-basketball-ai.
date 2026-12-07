@@ -57,11 +57,11 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         life.register(row or card(), number, 'Исходный прогноз ТМ 44.5', at)
         return life.rows()[-1]
 
-    def test_signal_is_not_graded_before_30_minutes(self):
+    def test_confirmed_completed_quarter_is_graded_without_wall_clock_delay(self):
         sent_at = life.now_ts()
         self.save(at=sent_at)
         life.observe([event()])
-        self.assertIsNone(life.rows()[0]['result'])
+        self.assertEqual(life.rows()[0]['result']['total'], 38)
         checked_at = sent_at + 30 * 60
         checked_event = event()
         checked_event['feed_checked_at_utc'] = datetime.fromtimestamp(

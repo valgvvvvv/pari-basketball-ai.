@@ -645,6 +645,11 @@ def queue_notifications(data, result=None):
                     'feed_checked_at_utc','statistics_quality','statistics_source','external_statistics','period_statistics',
                     'timer_semantics_verified','timer_interpretation_status')}
         entry['checked_at_utc'] = data.get('checked_at_utc')
+        # Freeze the exact numerical decision alongside source facts. Later
+        # audits must never reconstruct the entry forecast from a newer model.
+        entry['forecast_decision'] = deepcopy(card['signal'])
+        entry['audit_schema'] = 2
+        entry['captured_before_delivery_at_utc'] = datetime.now(timezone.utc).isoformat()
         entry['learning'] = {k:deepcopy(prediction.get(k)) for k in ('status','model_version','center','baseline_center','interval80','profile','cohort','state')}
         notifications.append({**card, 'entry_state':entry, 'delivery_review':review})
     STATUS['delivery_review_policy'] = signal_review.POLICY
