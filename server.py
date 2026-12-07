@@ -5631,6 +5631,13 @@ async def sync_signal_lifecycle(request: Request):
         # until both import and export have completed.
         checkpoint_started = time.monotonic()
         await asyncio.to_thread(server_signals.lifecycle.import_state, payload.get('state') or {})
+        audit_ack = (payload.get('state') or {}).get('audit_ack')
+        if audit_ack:
+            import signal_audit_buffer
+            if audit_ack.get('deployed_commit') != os.environ.get('RENDER_GIT_COMMIT'):
+                raise ValueError('Audit acknowledgement does not match deployed commit')
+            signal_audit_buffer.update_results(server_signals.lifecycle.rows())
+            signal_audit_buffer.acknowledge(audit_ack.get('generation'), audit_ack.get('deployed_commit'), audit_ack.get('report_digest'))
         state = await asyncio.to_thread(server_signals.lifecycle.export_state)
         server_signals.STATUS['checkpoint_ready'] = True
         server_signals.STATUS['delivery_waiting_for_checkpoint'] = False

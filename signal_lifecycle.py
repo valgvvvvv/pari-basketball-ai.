@@ -11,6 +11,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import threading
+import signal_audit_buffer
 from datetime import datetime, timedelta, timezone
 
 MSK = timezone(timedelta(hours=3))
@@ -98,6 +99,7 @@ def register(card, message_id, text, sent_at=None):
     for key in ('entry_state','delivery_review'):
         if card.get(key) is not None:
             payload[key] = card[key]
+    signal_audit_buffer.select(str(card['event']), card.get('entry_state'))
     db = connect()
     try:
         db.execute('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,NULL,NULL)',
@@ -241,6 +243,7 @@ def save_result(identity, result):
 
 
 def observe(events):
+    signal_audit_buffer.observe(events)
     by_id = {str(e.get('id')): e for e in events}
     db = connect()
     try:
@@ -443,8 +446,9 @@ def export_state():
     db = connect()
     try:
         recent = [row for row in rows() if row['sent_at'] >= now_ts()-7*86400]
+        signal_audit_buffer.update_results(recent)
         events = {row['payload']['event'] for row in recent}
-        return {'schema': 1, 'rows': recent,
+        return {'schema': 1, 'rows': recent, 'audit_batch': signal_audit_buffer.export_state(),
                 'reports': {str(k): json.loads(v) for k, v in db.execute('SELECT * FROM reports') if k >= now_ts()-8*86400},
                 'evidence': {k: json.loads(v) for k, v in db.execute('SELECT * FROM evidence') if k in events},
                 'started_at': float(db.execute("SELECT value FROM settings WHERE key='started_at'").fetchone()[0])}
@@ -455,6 +459,7 @@ def export_state():
 def import_state(state):
     if not state:
         return
+    signal_audit_buffer.import_state(state.get('audit_batch'))
     rows_in = state.get('rows', [])
     if state.get('schema') != 1 or not isinstance(rows_in, list) or len(rows_in) > 10000:
         raise ValueError('Unsupported checkpoint')
