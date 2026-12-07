@@ -3,6 +3,30 @@ import unittest
 import learning_service
 
 
+class FormatFallbackTests(unittest.TestCase):
+    def test_bad_format_model_uses_only_quality_checked_general_shadow(self):
+        from unittest.mock import patch
+        good = {'report': {'games': 60, 'mae': 4.3, 'bias': .2},
+                'train_games': 100, 'calibration_games': 30, 'trained_through': '2025-01-01T00:00:00Z',
+                'evidence': ['test'], 'calibration_errors': [-5, 0, 5]}
+        bad = {**good, 'report': {'games': 60, 'mae': 4.4, 'bias': -3.4}}
+        artifact = {'version': 'test', 'models': {'universal_4x10:period:universal': bad,
+                                               'universal:period:universal': good}}
+        state = {'remaining': 300, 'current': 20, 'period_current': 20,
+                 'period_elapsed': 300, 'statistics': {}}
+        event = {'period': 2, 'period_count': 4, 'period_length_seconds': 600}
+        with patch.object(learning_service, 'artifact', return_value=artifact), \
+             patch.object(learning_service, 'state_from_event', return_value=('unknown', state)), \
+             patch.object(learning_service.model, 'center', return_value=40), \
+             patch.object(learning_service.model, 'interval', return_value=[30,50]), \
+             patch.object(learning_service.model, 'residuals', return_value=[-5,0,5]):
+            result = learning_service.predict(event, 'period', '2026-12-07T00:00:00Z')
+        self.assertEqual(result['status'], 'shadow')
+        self.assertEqual(result['report'], good['report'])
+        self.assertIn('format_model_rejection', result)
+        self.assertFalse(result['priority'])
+
+
 class AgentCouncilPersistenceTests(unittest.TestCase):
     def test_shadow_council_is_kept_with_the_frozen_learning_observation(self):
         import json

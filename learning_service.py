@@ -205,6 +205,16 @@ def predict(event, target, checked):
         if m is None:
             raise ValueError('Общая модель ещё не загружена')
         quality_rejection = model_quality_rejection(m, target)
+        # A rejected format-specific transfer must not mask a separately
+        # validated general challenger. This remains a shadow calculation and
+        # never bypasses the selected model's own quality gate.
+        if quality_rejection and profile == 'universal':
+            general = a['models'].get('universal:'+target+':universal')
+            if general is not None and general is not m and not model_quality_rejection(general, target):
+                result['format_model_rejection'] = quality_rejection
+                m = general
+                quality_rejection = None
+                result['fallback_reason'] = 'format_model_failed_quality_general_shadow_only'
         if quality_rejection:
             result.update(status='waiting', profile=profile, cohort=group,
                           train_games=m.get('train_games'), calibration_games=m.get('calibration_games'),
