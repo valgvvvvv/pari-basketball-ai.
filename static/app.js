@@ -1027,7 +1027,7 @@ function showSelectedMatch(ev,options={}){
       calculationStepsHtml({kind:"quarter",projection:Number(quarter.projection),current:Number(quarter.current),posterior:quarter.posterior,lines:qProb,preliminary:!!quarter.preliminary})+
       '<details class="technical-details"><summary>Технические подробности</summary><p>σ остатка: '+(quarter.poisson?.variance!=null?Math.sqrt(quarter.poisson.variance).toFixed(2):'—')+' · диапазон 95%: '+quarter.low95+'–'+quarter.high95+' · метод: точное распределение без симуляций'+'</p><p>Исходный код таймера: '+escapeHtml(ev.clock_source||ev.external_live?.clock_source||"не указан")+'</p><p>'+escapeHtml((quarter.context_factors||[]).join(' · '))+'</p></details>'
     : '<p class="muted">'+escapeHtml(quarter.reason||"Недостаточно данных")+'</p>';
-  if($("toolsRegistry"))$("toolsRegistry").innerHTML=unifiedToolsPanelHtml(ev,classicMatchModels,classicQuarterModels,matchForecast,quarter,lines);
+  if($("toolsRegistry"))$("toolsRegistry").innerHTML=combinedForecastReviewHtml(ev,matchForecast,quarter)+unifiedToolsPanelHtml(ev,classicMatchModels,classicQuarterModels,matchForecast,quarter,lines);
   if(window.PARILearning)window.PARILearning.render(ev,matchForecast,quarter);
   $("matchForecast").insertAdjacentHTML("beforeend",regimeMarkup(ev)+signalQualityMarkup(signalEvaluations(ev,matchForecast,quarter)));
   $("matchForecast").insertAdjacentHTML("beforeend",q4ModelComparisonMarkup(ev,matchForecast,quarter,matchLineValue));
@@ -1488,6 +1488,29 @@ function classicBasketballModelAnalysis(ev,matchForecast,quarterForecast,kind="m
     mlStatus:"Основной прогноз единственный. Вероятности не калиброваны: нет независимой размеченной выборки."};
 }
 function classicModelPanelHtml(){return "";}
+function combinedForecastReviewHtml(ev,matchForecast,quarterForecast){
+  const sections=[];
+  for(const [target,forecast] of [['match',matchForecast?.estimate],['period',quarterForecast]]){
+    const markets=(ev.verified_total_markets||[]).filter(m=>m.suspended!==true&&
+      (target==='match'?m.target==='match':m.target==='quarter'&&Number(m.period)===Number(ev.period)));
+    markets.sort((a,b)=>a.line-b.line);
+    const market=markets[Math.floor((markets.length-1)/2)];
+    if(!market)continue;
+    const primary=forecast?.poisson?.probabilities?.find(p=>Number(p.line)===Number(market.line));
+    const learned=ev.learning?.[target],council=ev.agent_council?.[target];
+    const alternative=learned?.status==='shadow'&&window.PARILearning?window.PARILearning.empirical(learned,market.line):null;
+    const side=p=>p&&Number.isFinite(p.pOver)&&Number.isFinite(p.pUnder)?(p.pOver>=p.pUnder?'ТБ':'ТМ'):null;
+    const a=side(primary),b=side(alternative);
+    const disagreement=a&&b&&a!==b;
+    const text=disagreement?'Модели расходятся: направление не подтверждено':a&&b?'Оба расчёта дают '+a+'; это согласие расчётов, не проверенный шанс':a?'Основной расчёт: '+a+'; второй расчёт недоступен':'Недостаточно сопоставимых расчётов';
+    const votes=council?.votes;
+    const agents=votes?'Проверки агентов: поддержка '+votes.support+', возражения '+votes.challenge+', нет данных '+votes.abstain+'. Голоса не прибавляются к вероятности.':'Проверки агентов пока недоступны.';
+    sections.push('<p><b>'+escapeHtml(target==='match'?'Матч':'Текущая четверть')+' · линия '+escapeHtml(market.line)+'</b>: '+escapeHtml(text)+'. '+escapeHtml(agents)+
+      (forecast?.posterior?.priorQuarterCount===0?' Первая четверть: отдельного ориентира прошлых периодов нет; ранний всплеск или провал может искажать прогноз.':'')+
+      (market.includesOvertime===true?' Модель без ОТ несовместима с этой линией с ОТ.':'')+'</p>');
+  }
+  return '<div class="forecast-main"><b>Совместная проверка общего анализа</b>'+sections.join('')+'<p>Общий процент согласия не рассчитывается: модели используют пересекающиеся данные.</p></div>';
+}
 function unifiedToolsPanelHtml(ev,matchData,quarterData,matchForecast,quarterForecast,matchMarketLines=[]){
   const m=matchForecast?.ready&&matchForecast.kind!=="market_reference"?matchForecast.estimate:null,q=quarterForecast?.ready?quarterForecast:null;
   const md=m?.poisson||null,qd=q?.poisson||null;
