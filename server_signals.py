@@ -181,7 +181,7 @@ def calculation_direction_cards(result):
             'teams': str(event.get('team1') or 'Команда 1') + ' — ' + str(event.get('team2') or 'Команда 2'),
             'label': 'Расчётное направление · ' + target + ' · ' + str(signal.get('direction')) + ' ' + str(signal.get('line')),
             'context': context, 'expires': expires,
-            'signal': {**signal, 'marketReady': False},
+            'signal': {**signal, 'marketReady': not blocked.intersection(signal.get('reasonCodes') or [])},
             'calculation_only': True,
         })
     return sorted(selected, key=lambda card: (-card['signal']['probability'], str(card['event'])))
@@ -424,6 +424,16 @@ async def deliver(cards, current_only=False):
                 if card['expires'] <= time.time()*1000:
                     decision['state'] = 'expired'
                     continue
+                market = card['signal'].get('market') or {}
+                quoted = market.get('quotedAtUtc')
+                if quoted:
+                    try:
+                        quote_age = time.time() - lifecycle.stamp(quoted)
+                    except (ValueError, TypeError):
+                        quote_age = float('inf')
+                    if not 0 <= quote_age <= 30 or market.get('suspended') is True:
+                        decision['state'] = 'stale_or_suspended_market'
+                        continue
                 if db.execute('SELECT 1 FROM sent WHERE key=?', (key,)).fetchone():
                     decision['state'] = 'already_sent'
                     if PENDING.get(key) is card:
