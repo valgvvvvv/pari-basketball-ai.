@@ -258,6 +258,10 @@ def observe(events):
                     and not event.get('period_score_conflicts')):
                 snapshot = {**origin(event), **{k: event.get(k) for k in
                     ('score', 'period_scores', 'period', 'feed_checked_at_utc')}}
+                history = event.get('team_history') or {}
+                if history.get('source') == 'PARI-SSIS' and history.get('event_iid'):
+                    snapshot['ssis_link'] = {'event_iid': history['event_iid'],
+                        'participant_ids': [t.get('participant_id') for t in history.get('teams', [])]}
                 db.execute('INSERT OR REPLACE INTO evidence VALUES (?,?)', (str(event['id']), pack(snapshot)))
         db.commit()
     finally:

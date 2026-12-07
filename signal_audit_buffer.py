@@ -61,6 +61,14 @@ def export_state():
         return json.loads(json.dumps(_STATE))
 
 
+def latest_snapshot(identity):
+    with _LOCK:
+        item = _STATE['events'].get(str(identity))
+        snapshots = item.get('snapshots', []) if item else []
+        if not snapshots:return None
+        return json.loads(gzip.decompress(base64.b64decode(snapshots[-1]['data_gzip_b64'])))
+
+
 def import_state(state):
     if not state:
         return

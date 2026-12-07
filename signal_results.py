@@ -11,6 +11,42 @@ import signal_lifecycle as life
 _CACHE = {}
 _PRIMARY = {}
 _CURSOR = 0
+_SSIS_FINAL = {}
+
+
+def ssis_final_evidence(row, payload, primary, link):
+    """Official final protocol linked by saved eventIid and participant IDs."""
+    import pari_ssis
+    data=pari_ssis.body(payload)
+    origin=row['payload'].get('origin') or {}
+    ids=link.get('participant_ids') or []
+    if (str(data.get('eventIid'))!=str(link.get('event_iid')) or str(data.get('sport'))!='3'
+            or len(ids)!=2 or not all(ids) or str(data.get('startTime'))!=str(origin.get('start_time'))):return None
+    index={str(p.get('id')):p for p in data.get('participants') or []}
+    if set(index)!=set(map(str,ids)):return None
+    sides=[index[str(i)] for i in ids];maps=[pari_ssis.stat_map(p) for p in sides]
+    codes=[str(m.get(('1',''))) for m in maps]
+    if sorted(codes)!=['1','2']:return None
+    count=origin.get('period_count');stages=['22','23','24','25'] if count==4 else ['46','47'] if count==2 else []
+    if not stages:return None
+    def pair(stage):
+        values=[float(m[('30',stage)]) for m in maps]
+        if not all(v.is_integer() and v>=0 for v in values):raise ValueError()
+        return list(map(int,values))
+    try:
+        periods=[pair(s) for s in stages];score=pair('')
+        # Preserve every supplied OT; unknown/missing OT totals reject the sum.
+        for stage in ['28','29','48','49','50','51']:
+            if any(('30',stage) in m for m in maps):periods.append(pair(stage))
+    except (KeyError,ValueError,TypeError,OverflowError):return None
+    if (score[0]>score[1])!=(codes[0]=='1') or score[0]==score[1]:return None
+    names=[p.get('name',{}).get('rus') for p in sides]
+    final={'id':row['payload']['event'],'final':True,'teams':names,'periods':periods,'score':score,
+           'url':pari_ssis.BASE+'eventStatistic?eventIid='+str(link['event_iid'])+'&sysId=21'}
+    evidence=final_evidence(row,final,primary)
+    if evidence:
+        evidence.update(source='PARI SSIS: final result codes and complete period protocol',basis='primary_explicit_finished_protocol',observed_at=datetime.now(life.MSK).isoformat())
+    return evidence
 
 
 def primary_final_evidence(row, payload, source_url):
@@ -204,12 +240,34 @@ async def check_finals():
                 except Exception:
                     _PRIMARY[identity] = (time.monotonic(), {})
         await asyncio.gather(*(load_primary(identity) for identity in chosen))
+        import signal_audit_buffer
+        links={}
+        for identity in chosen:
+            primary=life.evidence_for(identity) or {}
+            link=primary.get('ssis_link')
+            if not link:
+                snapshot=signal_audit_buffer.latest_snapshot(identity) or {}
+                history=snapshot.get('team_history') or {}
+                if history.get('source')=='PARI-SSIS':
+                    link={'event_iid':history.get('event_iid'),'participant_ids':[t.get('participant_id') for t in history.get('teams',[])]}
+            if link and link.get('event_iid'):links[identity]=link
+        async def load_ssis(identity,link):
+            if identity in _SSIS_FINAL and time.monotonic()-_SSIS_FINAL[identity][0]<60:return
+            import pari_ssis
+            async with semaphore:
+                try:
+                    response=await client.get(pari_ssis.BASE+'eventStatistic',params={'eventIid':link['event_iid'],'sysId':'21'})
+                    response.raise_for_status();_SSIS_FINAL[identity]=(time.monotonic(),response.json())
+                except (httpx.HTTPError,ValueError):_SSIS_FINAL[identity]=(time.monotonic(),{})
+        await asyncio.gather(*(load_ssis(i,link) for i,link in links.items()))
         remaining = []
         for row in records:
             identity = row['payload']['event']
             raw = _PRIMARY.get(identity, (0, {}))[1]
             evidence = primary_final_evidence(row, raw,
                 'https://line-vk01-w.pb06e2-resources.ru/events/event?eventId='+identity+'&lang=ru&scopeMarket=2300')
+            if not evidence and identity in links:
+                evidence=ssis_final_evidence(row,_SSIS_FINAL.get(identity,(0,{}))[1],life.evidence_for(identity),links[identity])
             if evidence:
                 life.save_result(row['id'], life.result_for(row, evidence))
                 diagnostics['primary_settled'] += 1
