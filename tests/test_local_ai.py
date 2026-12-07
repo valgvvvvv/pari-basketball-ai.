@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 import os
 import time
 import unittest
@@ -17,12 +18,25 @@ class LocalAITests(unittest.TestCase):
 
     def test_exact_period_and_fresh_verified_inputs(self):
         self.assertEqual(ai.make_context(self.event,self.rows,self.stamp)['current_period_points'],20)
-        for field in ('period_remaining_seconds','timer_semantics_verified','score'):
+        for field in ('timer_semantics_verified','score'):
             e=dict(self.event);e.pop(field)
             self.assertIsNone(ai.make_context(e,self.rows,self.stamp))
         self.assertIsNone(ai.make_context(self.event,self.rows,'2000-01-01T00:00:00+00:00'))
         self.rows[0]['decision']['period']=1
         self.assertIsNone(ai.make_context(self.event,self.rows,self.stamp))
+
+    def test_verified_clock_can_fill_missing_normalized_seconds(self):
+        self.event.pop('period_remaining_seconds')
+        self.assertEqual(ai.make_context(self.event,self.rows,self.stamp)['remaining_seconds'],300)
+
+    def test_no_market_does_not_block_score_time_forecast(self):
+        self.event['period_scores']=[[20,18],[10,17]]
+        c=ai.make_context(self.event,[],self.stamp)
+        self.assertEqual(c['current_period_points'],27)
+        self.assertIsNone(c['line'])
+        self.event['period_scores'][1]=[10,18]
+        reason={};self.assertIsNone(ai.make_context(self.event,[],self.stamp,reason))
+        self.assertEqual(reason['reason'],'period_score_conflict')
 
     def test_no_nan_or_impossible_total_or_invented_probability(self):
         c=ai.make_context(self.event,self.rows,self.stamp)
@@ -64,3 +78,27 @@ class LocalAITests(unittest.TestCase):
         with patch.dict(os.environ,{'PARI_LOCAL_MODE':'1'}),patch.object(ai,'_RESULTS',{'one':{'period':2,'score':[30,35],'source_time':time.time()}}):
             data={'events':[dict(self.event)]};ai.attach(data)
             self.assertFalse(data['events'][0]['local_ai_review']['stale'])
+
+    def test_selected_match_does_not_starve_unseen_matches(self):
+        c={'period_length_seconds':600,'remaining_seconds':300}
+        now=time.time()
+        with patch.object(ai,'_SELECTED',('selected',now)),patch.object(ai,'_ATTEMPTS',{'selected':now-40}),patch.object(ai,'_SIGNALLED',{}):
+            self.assertLess(ai.queue_rank(('other',c),now),ai.queue_rank(('selected',c),now))
+
+    def test_statistic_timestamp_alone_does_not_trigger_another_inference(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        c['statistics']=[{'metric_key':'turnovers','home':2,'away':1,'observed_at_utc':'one'}]
+        before=ai.signature(c);c['statistics'][0]['observed_at_utc']='two'
+        self.assertEqual(before,ai.signature(c))
+
+    def test_request_includes_confirmed_feedback_without_changing_probability(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        feedback={'cases':[{'expected':45,'actual':43,'error':-2}],'mode':'bounded_outcome_feedback_not_weight_training'}
+        with patch.object(ai.experience,'feedback',return_value=feedback),patch.object(ai.httpx,'Client') as client:
+            response=client.return_value.__enter__.return_value.post.return_value
+            response.json.return_value={'message':{'content':json.dumps({'expected_total':39,'outlook':'under','summary':'Review','risks':[]})},'done_reason':'stop'}
+            result=ai.request(c)
+            payload=client.return_value.__enter__.return_value.post.call_args.kwargs['json']
+            self.assertEqual(json.loads(payload['messages'][1]['content'])['outcome_feedback'],feedback)
+            self.assertEqual(result['experience_cases_used'],1)
+            self.assertNotIn('probability',result)

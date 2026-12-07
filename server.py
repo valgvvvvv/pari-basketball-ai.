@@ -236,7 +236,7 @@ def health():
 @app.get('/api/version')
 def build_version():
     commit=os.environ.get('RENDER_GIT_COMMIT','')
-    return {'version':app.version, 'release':'20261207-integrity-v31',
+    return {'version':app.version, 'release':'20261208-feedback-v32',
             'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
             'delivery_version':server_signals.STATUS['delivery_version']}
 

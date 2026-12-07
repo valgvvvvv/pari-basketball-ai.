@@ -2,22 +2,26 @@
   'use strict';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  const aiReasons={format_unconfirmed_or_overtime:'не подтверждён формат или идёт овертайм',timer_unverified:'не подтверждён смысл таймера',
+    timer_missing:'нет точных часов',timer_conflict:'часы источников расходятся',score_missing:'нет корректного счёта',
+    source_conflict:'противоречие источников',source_timestamp_missing:'нет времени снимка',source_stale:'исходный снимок устарел',
+    period_score_conflict:'расходятся общий счёт и периоды',period_score_missing:'не подтверждён счёт текущего периода'};
   function cardSummary(ev){
     const r=ev.local_ai_review;
     if(!r)return ev.local_ai_state==='disabled'?'':'<span class="live-match-meta forecast-pending ai-card-direction">ИИ: '+
-      (ev.local_ai_state==='pending'?'ожидает анализа':'недостаточно подтверждённых данных')+'</span>';
+      (ev.local_ai_state==='pending'?'ожидает анализа':esc(aiReasons[ev.local_ai_reason]||'недостаточно подтверждённых данных'))+'</span>';
     const age=Date.now()/1000-r.source_time;
     const stale=r.stale===true||!finite(r.source_time)||age<0||age>90||Number(r.period)!==Number(ev.period)||
       !Array.isArray(r.score)||!Array.isArray(ev.score)||r.score.length!==2||ev.score.length!==2||r.score.some((v,i)=>Number(v)!==Number(ev.score[i]));
     const side={over:'ТБ',under:'ТМ'}[r.outlook];
     const target=(Number(ev.period_count)===2?'Тайм ':'Q')+r.period;
-    const direction=side&&finite(r.line)?side+' '+r.line:'нет определённого направления';
+    const direction=!finite(r.line)?'без линии':side?side+' '+r.line:'нет определённого направления';
     return '<span class="'+(stale?'live-match-meta forecast-pending':'research-signal')+' ai-card-direction">ИИ'+
       (stale?' · устаревший снимок':'')+': '+esc(target+' · '+direction)+
       (finite(r.expected_total)?' · ориентир '+r.expected_total.toFixed(1)+' оч.':'')+' · не вероятность</span>';
   }
   function localReviewHtml(d){
-    if(d.status==='insufficient_data')return '<p>Для локального анализа нужны подтверждённые часы, счёт периода и расчётная линия.</p>';
+    if(d.status==='insufficient_data')return '<p>ИИ: '+esc(aiReasons[d.reason]||'ожидает подтверждённых часов, формата и счёта периода')+'. Отсутствие линии само по себе анализ не блокирует.</p>';
     if(d.status==='pending')return '<p>Ожидает фонового анализа · '+esc(d.service?.model||'локальная модель')+'. Матчи и Telegram обновляются независимо.</p>'+
       (d.service?.error?'<p>Модель временно недоступна: '+esc(d.service.error)+'. Основной расчёт работает.</p>':'');
     const side={over:'ТБ',under:'ТМ',unclear:'нет определённого направления'}[d.outlook]||'нет направления';
@@ -27,6 +31,11 @@
       '<p class="'+(d.stale?'warn':'muted')+'">'+(d.stale?'Устаревший снимок — не использовать как текущий вывод. ':'')+
       'Снимок: период '+esc(d.period)+' · '+esc((d.score||[]).join(':'))+' · часы '+esc(d.clock)+
       ' · возраст '+esc(d.age_seconds)+' с · расчёт '+esc(d.duration_seconds)+' с.</p>'+
+      '<p>Память исходов: '+Number(d.outcome_memory?.reviewed_periods||0)+' подтверждённых периодов. Учтено в этом расчёте похожих ситуаций: '+Number(d.experience_cases_used||0)+'. Это память ошибок, не переобучение весов.</p>'+
+      (d.outcome_memory?.last_review?'<details><summary>Последняя работа над ошибками</summary><p>'+esc(d.outcome_memory.last_review.league)+
+        ' · период '+esc(d.outcome_memory.last_review.period)+' · прогноз '+esc(d.outcome_memory.last_review.expected)+
+        ' → итог '+esc(d.outcome_memory.last_review.actual)+' · отклонение факта '+esc(d.outcome_memory.last_review.error)+
+        ' оч. Причина владениями или фолами без протокола не устанавливается.</p></details>':'')+
       '<p class="muted">Это мнение языковой модели, не проверенная вероятность. Не меняет основной процент и не разрешает Telegram-сигнал.</p></div>';
   }
   let localRequest=0,localBusy=false,localLast=0,localEvent='';
