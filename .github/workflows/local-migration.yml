@@ -1,0 +1,41 @@
+name: Encrypted local PC migration
+on:
+  workflow_dispatch:
+    inputs:
+      public_key_b64:
+        description: One-device public RSA key (not a secret)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: .signal-state
+          key: local-migration-${{ github.run_id }}
+          restore-keys: signal-state-
+      - name: Encrypt settings for the owner PC
+        env:
+          PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
+          SIGNAL_BOT_TOKEN: ${{ secrets.SIGNAL_BOT_TOKEN }}
+          SIGNAL_CHAT_ID: ${{ secrets.SIGNAL_CHAT_ID }}
+        shell: python
+        run: |
+          import base64,json,os,pathlib,subprocess
+          folder=pathlib.Path('.local-export');folder.mkdir()
+          public=folder/'public.pem';public.write_bytes(base64.b64decode(os.environ['PUBLIC_KEY_B64']))
+          raw=json.dumps({k:os.environ[k] for k in ('SIGNAL_BOT_TOKEN','SIGNAL_CHAT_ID')}).encode()
+          if not os.environ['SIGNAL_BOT_TOKEN']:raise SystemExit('Telegram secret missing')
+          subprocess.run(['openssl','pkeyutl','-encrypt','-pubin','-inkey',str(public),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256','-out',str(folder/'settings.enc')],input=raw,check=True)
+          source=pathlib.Path('.signal-state/lifecycle.json')
+          if source.exists():(folder/'lifecycle.json').write_bytes(source.read_bytes())
+          public.unlink()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-local-migration
+          path: .local-export/
+          include-hidden-files: true
+          retention-days: 1
