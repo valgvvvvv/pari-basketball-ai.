@@ -207,6 +207,8 @@ def parse_review(payload, event, observed_at):
                 'participants':[{k:p.get(k) for k in ('id','name','order','stats')} for p in rivals]})
         games.sort(key=lambda g:g['start_time'], reverse=True)
         totals = []
+        period_samples = {}
+        regulation_totals = []
         for game in games[:10]:
             pairs = [stat_map(p) for p in game['participants']]
             try:
@@ -215,12 +217,49 @@ def parse_review(payload, event, observed_at):
                 values = [int(m[('30','')]) for m in pairs]
                 own = next(i for i,p in enumerate(game['participants']) if str(p['id']) == str(participant['id']))
                 totals.append((values[own], values[1-own]))
+                # Preserve observed historical regulation quarters separately
+                # from full-game totals, which may contain overtime.
+                count = event.get('period_count')
+                if count not in (2, 4):
+                    # Infer only from a complete observed historical protocol,
+                    # never from a league name or a guessed duration.
+                    if all(('30', stage) in m for m in pairs for stage in ('22','23','24','25')):
+                        count = 4
+                    elif all(('30', stage) in m for m in pairs for stage in ('46','47')):
+                        count = 2
+                stages = ['22','23','24','25'] if count == 4 else ['46','47'] if count == 2 else []
+                regulation = []
+                for number, stage in enumerate(stages, 1):
+                    pair = [m.get(('30', stage)) for m in pairs]
+                    try:
+                        numeric = [float(v) for v in pair]
+                        if not all(v.is_integer() and v >= 0 for v in numeric):
+                            raise ValueError()
+                        ordered = (int(numeric[own]), int(numeric[1-own]))
+                        period_samples.setdefault(number, []).append(ordered)
+                        regulation.append(ordered)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                if stages and len(regulation) == len(stages):
+                    own_reg = sum(v[0] for v in regulation)
+                    opp_reg = sum(v[1] for v in regulation)
+                    if own_reg <= values[own] and opp_reg <= values[1-own]:
+                        regulation_totals.append((own_reg, opp_reg))
             except (KeyError, ValueError, TypeError, StopIteration):
                 continue
         summary = {'sample_size':len(totals)}
         if totals:
             summary.update(points_for=sum(x[0] for x in totals)/len(totals),
                 points_against=sum(x[1] for x in totals)/len(totals))
+        summary['period_profiles'] = {str(q): {'sample_size': len(v),
+            'points_for': sum(x[0] for x in v)/len(v),
+            'points_against': sum(x[1] for x in v)/len(v),
+            'usage': 'historical_context_only; format and league transfer not validated'}
+            for q,v in period_samples.items()}
+        if regulation_totals:
+            summary['regulation'] = {'sample_size':len(regulation_totals),
+                'points_for':sum(x[0] for x in regulation_totals)/len(regulation_totals),
+                'points_against':sum(x[1] for x in regulation_totals)/len(regulation_totals)}
         history.append({'participant_id':str(participant['id']), 'name':participant.get('name'), 'games':games[:10], 'summary':summary})
     return {'event_iid':str(data.get('eventIid') or ''), 'source':'PARI-SSIS',
         'source_url':BASE+'eventReview?eventId='+str(event['id'])+'&sysId=21',

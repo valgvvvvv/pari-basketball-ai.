@@ -18,6 +18,9 @@ function pariHistoryMarkup(ev){
   }
   for(const t of teams){
     html+='<h4>'+escapeHtml(name(t.name))+'</h4>';
+    const regulation=t.summary?.regulation;
+    if(regulation)html+='<p>Основное время, '+regulation.sample_size+' матчей: набрано '+regulation.points_for.toFixed(1)+' · пропущено '+regulation.points_against.toFixed(1)+'.</p>';
+    for(const [q,p] of Object.entries(t.summary?.period_profiles||{}))html+='<p>Исторический период '+escapeHtml(q)+' · '+p.sample_size+' наблюдений: набрано '+p.points_for.toFixed(1)+' · пропущено '+p.points_against.toFixed(1)+' · справочно, переносимость на текущий формат не подтверждена.</p>';
     for(const g of t.games||[]){
       const ps=g.participants||[];
       const score=ps.map(p=>(p.stats||[]).find(s=>s.kind==='30'&&!s.stage)?.value??'—').join(':');
