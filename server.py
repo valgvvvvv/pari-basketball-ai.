@@ -5609,7 +5609,7 @@ async def sync_signal_lifecycle(request: Request):
     raw = bytearray()
     async for chunk in request.stream():
         raw.extend(chunk)
-        if len(raw) > 8*1024*1024:
+        if len(raw) > 32*1024*1024:
             raise HTTPException(413, 'Checkpoint too large')
     expected = hmac.new(os.environ['SIGNAL_BOT_TOKEN'].encode(), timestamp.encode()+b'.'+bytes(raw), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, request.headers.get('X-Signal-Signature', '')):

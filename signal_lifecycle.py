@@ -99,9 +99,12 @@ def register(card, message_id, text, sent_at=None):
     for key in ('entry_state','delivery_review'):
         if card.get(key) is not None:
             payload[key] = card[key]
-    signal_audit_buffer.select(str(card['event']), card.get('entry_state'))
     db = connect()
     try:
+        prior_event = db.execute("SELECT 1 FROM messages WHERE json_extract(payload, '$.event')=? LIMIT 1",
+                                 (str(card['event']),)).fetchone()
+        if not prior_event:
+            signal_audit_buffer.select(str(card['event']), card.get('entry_state'))
         db.execute('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,NULL,NULL)',
                    (card['forecast_id'], message_id, sent_at or now_ts(), pack(payload)))
         db.commit()
