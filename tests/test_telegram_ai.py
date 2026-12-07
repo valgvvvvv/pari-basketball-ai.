@@ -108,4 +108,5 @@ class TelegramAITests(unittest.TestCase):
                  patch('forecast_journal.reconcile_lifecycle',return_value={}):
                 await signals.results_once()
                 self.assertIn(123,[call.kwargs['message_id'] for call in transport.call_args_list])
+                self.assertEqual(transport.call_args_list[0].kwargs['message_id'],123)
         asyncio.run(run())

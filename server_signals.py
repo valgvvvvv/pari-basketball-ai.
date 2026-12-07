@@ -745,7 +745,15 @@ async def results_once():
     # restart restored an older Telegram-visible state. Re-verify a bounded
     # number of settled messages per pass. New result hashes still edit at once.
     forced_verification_budget = 8
-    for message_id in dict.fromkeys(row['message_id'] for row in records):
+    grouped={}
+    for row in records:grouped.setdefault(row['message_id'],[]).append(row)
+    def edit_priority(message_id):
+        group=grouped[message_id]
+        expected=lifecycle.edit_hash(lifecycle.group_text(group))
+        changed=any(row.get('edited_hash')!=expected for row in group)
+        return 0 if changed and any(row['payload'].get('ai_followup') for row in group) else 1 if changed else 2
+    # New AI/result content precedes best-effort verification of old acknowledged edits.
+    for message_id in sorted(grouped,key=edit_priority):
         async with RESULT_LOCK:
             # A delivery may have appended a new line while finals were loading.
             # Re-read under the edit lock so a result update cannot erase it.
