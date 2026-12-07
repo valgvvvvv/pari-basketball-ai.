@@ -175,12 +175,20 @@ def _evaluate_specialists(event, target, prediction, now):
         add("recent_tempo", "abstain", "Нет достаточной пары последовательных снимков для недавнего темпа.")
 
     period_current, period_elapsed = state.get("period_current"), state.get("period_elapsed")
-    if _finite(period_current) and _finite(period_elapsed) and period_elapsed > 0 and _finite(overall_rate) and overall_rate > 0:
+    # Compare disjoint evidence. In Q1, period rate equals overall rate by
+    # construction; the old self-comparison falsely supported every outlier.
+    prior_rate = None
+    if all(_finite(state.get(k)) for k in ('overall_current', 'elapsed', 'period_current', 'period_elapsed')):
+        prior_seconds = state['elapsed'] - period_elapsed
+        prior_points = state['overall_current'] - period_current
+        if prior_seconds > 0 and prior_points >= 0:
+            prior_rate = prior_points / (prior_seconds / 60)
+    if _finite(period_current) and _finite(period_elapsed) and period_elapsed > 0 and _finite(prior_rate) and prior_rate > 0:
         period_rate = period_current / (period_elapsed / 60)
-        gap = abs(period_rate - overall_rate) / overall_rate
+        gap = abs(period_rate - prior_rate) / prior_rate
         add("period_pace", "support" if gap <= 0.40 else "challenge",
             "Темп периода не расходится резко с темпом матча." if gap <= 0.40 else "Темп текущего периода отличается от среднего темпа матча.",
-            {"period_rate": round(period_rate, 2), "overall_rate": round(overall_rate, 2), "relative_gap": round(gap, 3)})
+            {"period_rate": round(period_rate, 2), "completed_period_rate": round(prior_rate, 2), "relative_gap": round(gap, 3)})
     else:
         add("period_pace", "abstain", "Нет подтверждённого счёта завершённых периодов или времени периода.")
 
