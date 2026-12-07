@@ -746,7 +746,7 @@ async def results_once():
         async with RESULT_LOCK:
             # A delivery may have appended a new line while finals were loading.
             # Re-read under the edit lock so a result update cannot erase it.
-            group = [row for row in await asyncio.to_thread(lifecycle.rows) if row['message_id'] == message_id]
+            group = await asyncio.to_thread(lifecycle.rows_for_message, message_id)
             if not group:
                 continue
             text = lifecycle.group_text(group)

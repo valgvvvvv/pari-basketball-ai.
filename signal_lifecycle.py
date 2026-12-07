@@ -68,6 +68,7 @@ def connect():
                     db.execute('CREATE TABLE IF NOT EXISTS reports (cutoff REAL PRIMARY KEY, payload TEXT NOT NULL)')
                     db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
                     db.execute('CREATE TABLE IF NOT EXISTS evidence (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+                    db.execute('CREATE INDEX IF NOT EXISTS messages_by_telegram_id ON messages(message_id)')
                     db.execute("INSERT OR IGNORE INTO settings VALUES ('started_at', ?)", (str(now_ts()),))
                     db.commit()
                     _DB_INITIALIZED_PATHS.add(key)
@@ -120,6 +121,15 @@ def rows():
                 for i, m, t, p, r, h in db.execute('SELECT * FROM messages ORDER BY sent_at,id')]
     finally:
         db.close()
+
+
+def rows_for_message(message_id):
+    db=connect()
+    try:
+        return [dict(id=i,message_id=m,sent_at=t,payload=json.loads(p),
+                     result=json.loads(r) if r else None,edited_hash=h)
+                for i,m,t,p,r,h in db.execute('SELECT * FROM messages WHERE message_id=? ORDER BY sent_at,id',(message_id,))]
+    finally:db.close()
 
 
 def checked_pair(pair):
