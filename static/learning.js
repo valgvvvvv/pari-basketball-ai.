@@ -2,6 +2,32 @@
   'use strict';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  function localReviewHtml(d){
+    if(d.status==='insufficient_data')return '<p>Для локального анализа нужны подтверждённые часы, счёт периода и расчётная линия.</p>';
+    if(d.status==='pending')return '<p>Ожидает фонового анализа · '+esc(d.service?.model||'локальная модель')+'. Матчи и Telegram обновляются независимо.</p>'+
+      (d.service?.error?'<p>Модель временно недоступна: '+esc(d.service.error)+'. Основной расчёт работает.</p>':'');
+    const side={over:'ТБ',under:'ТМ',unclear:'нет определённого направления'}[d.outlook]||'нет направления';
+    return '<div class="forecast-main"><b>'+esc(d.model)+' · исследовательский вывод</b>'+
+      '<p><b>'+(finite(d.expected_total)?'Ориентир периода: '+d.expected_total.toFixed(1)+' оч.':'Числовой ориентир не определён')+'</b> · линия '+esc(d.line??'—')+' · '+esc(side)+'</p>'+
+      '<p>'+esc(d.summary)+'</p>'+(d.risks?.length?'<ul>'+d.risks.map(r=>'<li>'+esc(r)+'</li>').join('')+'</ul>':'')+
+      '<p class="'+(d.stale?'warn':'muted')+'">'+(d.stale?'Устаревший снимок — не использовать как текущий вывод. ':'')+
+      'Снимок: период '+esc(d.period)+' · '+esc((d.score||[]).join(':'))+' · часы '+esc(d.clock)+
+      ' · возраст '+esc(d.age_seconds)+' с · расчёт '+esc(d.duration_seconds)+' с.</p>'+
+      '<p class="muted">Это мнение языковой модели, не проверенная вероятность. Не меняет основной процент и не разрешает Telegram-сигнал.</p></div>';
+  }
+  let localRequest=0,localBusy=false,localLast=0,localEvent='';
+  async function renderLocalAI(ev){
+    const panel=root.document?.getElementById('localAiForecast');if(!panel)return;
+    const id=String(ev.id);if(localEvent!==id){localEvent=id;localRequest++;panel.textContent='Загружаем локальный разбор…';}
+    if(localBusy||Date.now()-localLast<2000)return;
+    const requestId=localRequest;localBusy=true;localLast=Date.now();
+    try{
+      const response=await root.fetch('/api/local-ai/review?event_id='+encodeURIComponent(id),{cache:'no-store'});
+      if(!response.ok)throw new Error('unavailable');
+      const d=await response.json();if(requestId===localRequest)panel.innerHTML=localReviewHtml(d);
+    }catch(_e){if(requestId===localRequest)panel.textContent='Локальный разбор временно недоступен. Основной прогноз продолжает работать.';}
+    finally{localBusy=false;}
+  }
   function empirical(p,line){
     if(!finite(p?.center)||!finite(line)||!finite(p?.state?.current)||!Array.isArray(p?.residual_sample)||!p.residual_sample.length||p.residual_sample.some(x=>!finite(x)))return null;
     const totals=p.residual_sample.map(x=>Math.max(p.state.current,Math.round(p.center+x)));
@@ -54,6 +80,7 @@
       ' Совет работает в Shadow: не меняет дополнительный прогноз, основной прогноз, вероятность, допуск или Telegram-сигналы.</p></section>';
   }
   function render(ev,match,period){
+    renderLocalAI(ev);
     const panel=root.document?.getElementById('learningForecast');if(!panel)return;
     let evaluations=[];
     try{evaluations=root.signalEvaluations?root.signalEvaluations(ev,match,period):[];}catch(_e){}
@@ -101,7 +128,7 @@
       }
     }catch(_e){panel.textContent='Не удалось получить статус обучаемой модели. Основные расчёты продолжают работать.';}
   }
-  const api={empirical,comparable,summary,render,status};
+  const api={empirical,comparable,summary,render,status,localReviewHtml};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   root.PARILearning=api;
   if(root.document){status();root.setInterval(status,60000);}

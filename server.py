@@ -23,6 +23,7 @@ import pari_data
 import pari_ssis
 import espn_college
 import learning_service
+import local_ai
 import hmac
 import time
 import gzip
@@ -235,7 +236,7 @@ def health():
 @app.get('/api/version')
 def build_version():
     commit=os.environ.get('RENDER_GIT_COMMIT','')
-    return {'version':app.version, 'release':'20261207-integrity-v29',
+    return {'version':app.version, 'release':'20261207-integrity-v30',
             'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
             'delivery_version':server_signals.STATUS['delivery_version']}
 
@@ -5325,11 +5326,17 @@ async def _refresh_live_snapshot():
             count, saved = len(data.get('events', [])), 0
             try:
                 history = _rolling_live_history(data)
+                local_ai.attach(data)
                 detector_result = await server_signals.process(data, history['events'], publish=False)
                 # Calculate the challenger before delivery review, but persist its
                 # experimental history after the Telegram queue has been released.
                 await asyncio.to_thread(learning_service.attach, data, history['events'], False)
                 server_signals.queue_notifications(data, detector_result)
+                # Only enqueue compact inputs. Local inference never blocks LIVE/Telegram.
+                try:
+                    local_ai.submit(data, detector_result, history['events'])
+                except Exception as exc:
+                    emit_diagnostic('LOCAL_AI_INPUT_ERROR', {'error':type(exc).__name__})
                 data['recent_snapshots_by_event'] = history['events']
             except Exception as exc:
                 server_signals.STATUS['error'] = type(exc).__name__
@@ -5704,6 +5711,17 @@ async def start_live_snapshot_collector():
 @app.on_event('startup')
 async def start_learning_model_refresh():
     asyncio.create_task(learning_service.refresh_loop())
+    local_ai.start()
+
+
+@app.get('/api/local-ai/status')
+def local_ai_status():
+    return local_ai.status()
+
+
+@app.get('/api/local-ai/review')
+def local_ai_review(event_id: str):
+    return local_ai.review(event_id)
 
 @app.get('/api/research/export')
 def research_export(deliveries_only: bool = False):
@@ -5730,6 +5748,7 @@ async def _start_signal_commands():
 
 @app.on_event('shutdown')
 async def _close_signal_transport():
+    local_ai.stop()
     await server_signals.close_transport()
 
 @app.get("/api/archive/status")

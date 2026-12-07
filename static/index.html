@@ -46,6 +46,7 @@
         <div class="panel"><span class="eyebrow">CURRENT PERIOD</span><h2>Прогноз периода: четверть / тайм</h2><div id="quarterForecast" class="forecast-content">Ожидаем счёт, таймер и линию текущего периода из PARI. Поддерживаются четверти и таймы 2×20 минут.</div></div>
       </div>
       <div id="toolsRegistry"></div>
+      <div class="panel"><span class="eyebrow">LOCAL AI · SHADOW</span><h2>Локальная нейросеть · общий разбор</h2><div id="localAiForecast" aria-live="polite">Выберите матч. Анализ выполняется на ноутбуке в фоне.</div></div>
       <div class="panel"><span class="eyebrow">LEARNING CHALLENGER · SHADOW</span><h2>Обучаемая модель · дополнительный прогноз</h2><div id="learningForecast">Выберите матч для расчёта.</div></div>
     </section>
     <section>
@@ -67,7 +68,7 @@ window.addEventListener("unhandledrejection", function(event) {
   if (message) message.textContent = "Ошибка выполнения страницы: " + String(event.reason || "неизвестная ошибка");
 });
 </script>
-<script src="/static/forecast-core.js?v=20261207-integrity-v29"></script>
-<script src="/static/app.js?v=20261207-integrity-v29" onerror="document.getElementById('liveFeedMessage').textContent='Не загрузился файл /static/app.js';document.getElementById('liveFeedUpdated').textContent='Ошибка загрузки JavaScript';"></script>
-<script src="/static/learning.js?v=20261207-integrity-v29"></script>
+<script src="/static/forecast-core.js?v=20261207-integrity-v30"></script>
+<script src="/static/app.js?v=20261207-integrity-v30" onerror="document.getElementById('liveFeedMessage').textContent='Не загрузился файл /static/app.js';document.getElementById('liveFeedUpdated').textContent='Ошибка загрузки JavaScript';"></script>
+<script src="/static/learning.js?v=20261207-integrity-v30"></script>
 </body></html>
