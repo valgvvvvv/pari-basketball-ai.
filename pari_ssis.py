@@ -89,9 +89,15 @@ def participant_identity_reason(data, event):
     return 'identity_confirmed'
 
 
-def participants(data, event):
+def participants(data, event, allow_linked_iid=False):
     """Only the exact PARI event, start and two native participant IDs qualify."""
-    if str(data.get('eventId')) != str(event.get('id')) or str(data.get('sport')) != '3':
+    event_matches = str(data.get('eventId')) == str(event.get('id'))
+    if not event_matches and allow_linked_iid and data.get('eventId') is None:
+        history=event.get('team_history') or {}
+        event_matches=(history.get('source')=='PARI-SSIS' and
+            str(history.get('source_event_id'))==str(event.get('id')) and
+            bool(history.get('event_iid')) and str(history['event_iid'])==str(data.get('eventIid')))
+    if not event_matches or str(data.get('sport')) != '3':
         return None
     if str(data.get('startTime')) != str(event.get('start_time')):
         return None
@@ -126,13 +132,14 @@ def stat_map(participant):
 
 def parse_statistics(payload, event, observed_at):
     data = body(payload)
-    sides = participants(data, event)
+    sides = participants(data, event, allow_linked_iid=True)
     result = {'statistics':[], 'periods':[], 'unmapped':[], 'received':[], 'source_score':None, 'state':'identity_not_confirmed'}
     if not data:
         result['state'] = 'statistics_unavailable'
         return result
     if not sides:
         return result
+    result['identity_basis']='event_id_and_participants' if data.get('eventId') is not None else 'event_iid_from_verified_review_and_participants'
     maps = [stat_map(p) for p in sides]
     score = [m.get(('30','')) for m in maps]
     try:
@@ -174,6 +181,18 @@ def parse_statistics(payload, event, observed_at):
     return result
 
 
+def competition_keys(group):
+    keys={}
+    seen=set()
+    while isinstance(group,dict) and id(group) not in seen:
+        seen.add(id(group))
+        kind=str(group.get('kind'))
+        if kind in ('2','3') and group.get('iid'):
+            keys['competition_id' if kind=='2' else 'season_id']=str(group['iid'])
+        group=group.get('parent')
+    return keys
+
+
 def parse_review(payload, event, observed_at):
     data = body(payload)
     sides = participants(data, event)
@@ -200,7 +219,7 @@ def parse_review(payload, event, observed_at):
             detail = details.get(iid, {})
             if str(detail.get('eventStartTime')) != str(game.get('startTime')):
                 detail = {}
-            games.append({'event_iid':iid, 'start_time':start,
+            games.append({'event_iid':iid, 'start_time':start, **competition_keys(game.get('eventGroup')),
                 'league':game.get('eventGroup',{}).get('name',{}),
                 'participant_statistics':copy.deepcopy(detail.get('stats') or []),
                 'opponent_statistics':copy.deepcopy(detail.get('rivalStats') or []),
@@ -261,7 +280,7 @@ def parse_review(payload, event, observed_at):
                 'points_for':sum(x[0] for x in regulation_totals)/len(regulation_totals),
                 'points_against':sum(x[1] for x in regulation_totals)/len(regulation_totals)}
         history.append({'participant_id':str(participant['id']), 'name':participant.get('name'), 'games':games[:10], 'summary':summary})
-    return {'event_iid':str(data.get('eventIid') or ''), 'source':'PARI-SSIS',
+    return {'event_iid':str(data.get('eventIid') or ''), 'source_event_id':str(event['id']), 'source':'PARI-SSIS', **competition_keys(data.get('eventGroup')),
         'source_url':BASE+'eventReview?eventId='+str(event['id'])+'&sysId=21',
         'observed_at_utc':observed_at, 'teams':history,
         'league':data.get('eventGroup',{}).get('name',{}),

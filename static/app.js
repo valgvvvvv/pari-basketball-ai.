@@ -1203,6 +1203,11 @@ function automaticForecast(ev, options={}) {
   if(score&&period&&clock&&periodLength){
     const estimate=estimateLiveTotal({...ev,external_live:{...(ev.external_live||{}),period_length_seconds:periodLength,period_count:ev.external_live?.period_count||lengthInfo.periods}},score,period,clock);
     if(estimate&&estimate.elapsed_seconds>0){
+      if(period===1&&estimate.elapsed_seconds<180){
+        const reference=marketReferenceForecast(lines);
+        return reference?{...reference,reason:'Первые три минуты: линейное продолжение раннего всплеска или провала не используется как прогноз'}:
+          {ready:false,lines,reason:'Первые три минуты: недостаточно текущей игры для устойчивого числового прогноза'};
+      }
       const early=period<(Number(ev.external_live?.period_count||lengthInfo?.periods||4)===2?2:3)||estimate.elapsed_seconds<12*60;
       const formatUnverified=String(lengthInfo?.method||"").includes("предварительно");
       const preliminary=early||formatUnverified;
@@ -1273,6 +1278,8 @@ function forecastSensitivity(ev,forecast,quarter){
   const regime=scoringRegime(ev);
   const quarterVariants=[...core.quarterSensitivity(quarter?.posterior,quarterRows),...core.regimeSensitivity(quarter?.posterior,quarterRows,regime)]
     .filter(v=>v.name!=="Вся история матча");
+  if(quarter?.history_model?.ready)quarterVariants.push({name:'История команд · тот же турнир и сезон',projection:quarter.history_model.projection,
+    probabilities:quarter.history_model.probabilities});
   const qRows=core.assessSensitivity(quarterRows,quarterVariants);
   let mRows=forecast?.estimate?.poisson?.probabilities||[];
   // At Q4 the entire regulation remainder is the remainder of Q4. Compare the
@@ -1305,6 +1312,12 @@ function signalEvaluations(ev,forecast,quarterForecast){
     (target==="match"||m.period===findLivePeriod(ev)))||null}));
   const sensitivity=forecastSensitivity(ev,forecast,quarterForecast);
   const periodTarget=isTwentyMinuteHalves(ev)?"half":"quarter";
+  const required=["field_goals_attempted","free_throws_attempted","offensive_rebounds","turnovers","team_fouls"];
+  const periodMetrics=new Set(calculationStatRows(ev,findLivePeriod(ev)).filter(r=>{
+    const home=parseStatCount(r.home),away=parseStatCount(r.away);
+    return home&&away&&Number.isInteger(home.value)&&home.value>=0&&Number.isInteger(away.value)&&away.value>=0;
+  }).map(r=>r.metric_key));
+  if(periodMetrics.has('two_pointers_attempted')&&periodMetrics.has('three_pointers_attempted'))periodMetrics.add('field_goals_attempted');
   return window.PARIForecastCore.evaluateSignals({
     nowMs:Date.now(),regime:scoringRegime(ev),
     statisticsReady:["field_goals_attempted","free_throws_attempted","offensive_rebounds","turnovers","team_fouls"]
@@ -1316,7 +1329,8 @@ function signalEvaluations(ev,forecast,quarterForecast){
     timerVerified:ev?.timer_semantics_verified===true,
     clockValid:ev?.clock_integrity?.valid!==false&&!!findLiveClock(ev),
     scoreValid:validateScoreTimeline(ev,findLiveScore(ev),findLivePeriod(ev)).valid,
-    [periodTarget]:{...calculationDataStatus(quarterForecast,periodTarget),ready:quarterForecast.ready,current:quarterForecast.current,preliminary:quarterForecast.preliminary,probabilities:withMarkets(sensitivity.quarter,periodTarget)},
+    [periodTarget]:{...calculationDataStatus(quarterForecast,periodTarget),statisticsReady:required.every(k=>periodMetrics.has(k))&&!(ev.statistics_quality?.conflicts||[]).length,
+      statisticsMissing:required.filter(k=>!periodMetrics.has(k)),ready:quarterForecast.ready,current:quarterForecast.current,preliminary:quarterForecast.preliminary,probabilities:withMarkets(sensitivity.quarter,periodTarget)},
     match:{...calculationDataStatus(forecast,'match'),ready:forecast.ready&&forecast.kind==="live_tempo",current:forecast.estimate?.current,preliminary:forecast.estimate?.preliminary,
       probabilities:withMarkets(sensitivity.match,"match")}
   });
@@ -1493,6 +1507,10 @@ function classicBasketballModelAnalysis(ev,matchForecast,quarterForecast,kind="m
 function classicModelPanelHtml(){return "";}
 function combinedForecastReviewHtml(ev,matchForecast,quarterForecast){
   const sections=[];
+  const historical=quarterForecast?.history_model;
+  if(historical?.ready)sections.push('<p><b>Числовая проверка по прошлым играм:</b> ориентир текущего периода '+historical.projection.toFixed(1)+
+    ' · '+historical.context.samples.join(' / ')+' игр команд, '+historical.context.uniqueGames+' уникальных матчей того же турнира и сезона. История используется в отдельном расчёте и проверке чувствительности; независимая точность этого варианта пока не подтверждена.</p>');
+  else sections.push('<p><b>История в числовом расчёте:</b> '+escapeHtml(historical?.reason||'нет пригодного исторического ориентира')+'. Отсутствующие прошлые игры не заменяются вымышленными средними.</p>');
   const drought=window.PARIForecastCore.scoringDrought({snapshots:ev.recent_snapshots||[],period:Number(ev.period),
     periodLengthSeconds:Number(ev.period_length_seconds),timerVerified:ev.timer_semantics_verified===true,nowMs:Date.now()});
   if(drought.available)sections.push('<p><b>Ход результативности:</b> наблюдаемый отрезок без очков — не менее '+
@@ -1742,6 +1760,16 @@ function automaticQuarterForecast(ev,matchForecast=null) {
   if(posterior?.ready){posterior.periodTarget=target;posterior.completedQuarterNumbers=previousQuarterEntries.map(x=>x.period);posterior.completedQuarterTotals=previousQuarterTotals;posterior.priorIsAggregate=!!canUseAggregatePrior;}
   if(!posterior?.ready)
     return {ready:false,reason:posterior?.reason||"недостаточно данных для оценки четверти"};
+  const historyContext=window.PARIForecastCore.historicalPeriodContext(ev,period);
+  let historyModel={ready:false,reason:historyContext.reason};
+  if(historyContext.ready){
+    const historyPosterior=window.PARIForecastCore.quarterPosterior({current,elapsedSeconds:elapsed,periodLengthSeconds:length,
+      completedQuarterTotals:previousQuarterTotals,historyPrior:historyContext,
+      ...(canUseAggregatePrior?{priorPoints:aggregatePriorPoints,priorExposureSeconds:aggregatePriorExposureSeconds,priorQuarterCount:Number(period)-1}:{})});
+    const distribution=window.PARIForecastCore.simulateQuarter(historyPosterior,quarterLines);
+    if(distribution)historyModel={...distribution,ready:true,projection:historyPosterior.projection,context:historyContext,
+      status:'shadow',calibrated:false,policy:'pari-history-gamma-context-v1'};
+  }
   projection=posterior.projection;
   source=posterior.method+" · "+posterior.quality;
   elapsedMinutes=elapsed/60;
@@ -1783,7 +1811,7 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     low95:poisson.low95,high95:poisson.high95,poisson,lines:poisson.probabilities,
     preliminary,context_factors:[source,"распределение Gamma-Poisson учитывает неопределённость темпа",...(quarterDynamics.applied?["диагностика темпа "+(quarterDynamics.rolling?"по окну 3–5 мин":"по периодам")+" · индекс ×"+quarterTempoFactor.toFixed(3)+" · изменение "+quarterDynamics.rawChange.toFixed(1)+"% · не добавляется повторно к Gamma-Poisson"]:["ускорение/спад не применены: "+quarterDynamics.reason]),...(possessionModel?["модель владений матча доступна отдельно, но не подменяет прогноз четверти"]:[])],
     possession_model:possessionModel, possession_projection:possessionQuarterProjection,
-    statistics_adjustment:quarterStatsAdjustment,tempo_dynamics:quarterDynamics,posterior,distribution:poisson.distribution};
+    statistics_adjustment:quarterStatsAdjustment,tempo_dynamics:quarterDynamics,posterior,history_model:historyModel,distribution:poisson.distribution};
 }
 let userScrollIntentVersion = 0;
 for (const eventName of ["wheel","touchstart","touchmove"]) {

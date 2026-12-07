@@ -68,6 +68,29 @@ class StatisticsTests(unittest.TestCase):
         self.assertTrue(t['games'][0]['participant_statistics'])
         self.assertEqual(t['summary']['sample_size'],2)
         self.assertTrue(all(g['start_time']<self.d['event']['start_time'] for g in t['games']))
+
+    def test_competition_and_season_provenance_are_preserved(self):
+        r=pari_ssis.parse_review(self.d['review'],self.d['event'],self.now)
+        keys=pari_ssis.competition_keys(self.d['review']['response']['eventGroup'])
+        self.assertEqual(r['competition_id'],keys['competition_id'])
+        self.assertEqual(r['season_id'],keys['season_id'])
+
+    def test_statistics_without_event_id_requires_verified_review_iid_link(self):
+        response=self.d['statistics']['response']
+        del response['eventId']
+        self.assertEqual(self.parse()['state'],'identity_not_confirmed')
+        self.d['event']['team_history']={'source':'PARI-SSIS','source_event_id':self.d['event']['id'],'event_iid':response['eventIid']}
+        result=self.parse()
+        self.assertEqual(result['state'],'score_reconciled')
+        self.assertEqual(result['identity_basis'],'event_iid_from_verified_review_and_participants')
+        self.d['event']['team_history']['event_iid']='other'
+        self.assertEqual(self.parse()['state'],'identity_not_confirmed')
+
+    def test_explicit_wrong_event_id_is_never_overridden_by_iid(self):
+        response=self.d['statistics']['response']
+        self.d['event']['team_history']={'source':'PARI-SSIS','source_event_id':self.d['event']['id'],'event_iid':response['eventIid']}
+        response['eventId']='wrong'
+        self.assertEqual(self.parse()['state'],'identity_not_confirmed')
         self.d['review']['response']['participants'][0]['lastEvents'][0]['startTime'] = self.d['event']['start_time']+1
         r = pari_ssis.parse_review(self.d['review'],self.d['event'],self.now)
         self.assertEqual(len(r['teams'][0]['games']),1)

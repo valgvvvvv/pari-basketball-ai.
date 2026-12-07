@@ -4,6 +4,57 @@
   if(root)root.PARIForecastCore=api;
 })(typeof globalThis!=="undefined"?globalThis:null,function(){
   "use strict";
+  function historicalPeriodContext(event,period){
+    const no=reason=>({ready:false,reason,calibrated:false});
+    const h=event?.team_history,count=event?.period_count,length=event?.period_length_seconds,start=event?.start_time;
+    if(h?.source!=='PARI-SSIS'||!h.competition_id||!h.season_id||h.teams?.length!==2)return no('нет подтверждённой истории турнира и сезона');
+    if(![2,4].includes(count)||!Number.isFinite(length)||length<=0||!Number.isFinite(start)||!Number.isInteger(period)||period<1||period>count)return no('не подтверждён формат или момент матча');
+    const stages=count===4?['22','23','24','25']:['46','47'];
+    const other=count===4?['46','47']:['22','23','24','25'];
+    const samples=[];
+    for(const team of h.teams){
+      const selected=[],seen=new Set();
+      for(const game of (team.games||[]).slice().sort((a,b)=>b.start_time-a.start_time)){
+        if(selected.length>=10)break;
+        if(!game.event_iid||seen.has(String(game.event_iid))||!Number.isFinite(game.start_time)||game.start_time>=start||
+           game.competition_id!==h.competition_id||game.season_id!==h.season_id||game.participants?.length!==2||
+           !game.participants.some(p=>String(p.id)===String(team.participant_id)))continue;
+        const totals=[],codes=[];let valid=true;
+        for(const participant of game.participants){
+          const stats=new Map();
+          for(const row of participant.stats||[]){const key=String(row.kind)+':'+String(row.stage||'');
+            if(stats.has(key)&&stats.get(key)!==String(row.value)){valid=false;break;}
+            stats.set(key,String(row.value));}
+          if(!valid||other.some(s=>stats.has('30:'+s))){valid=false;break;}
+          const number=key=>{const value=stats.get(key);return value!=null&&value.trim()!==''&&Number.isInteger(Number(value))&&Number(value)>=0?Number(value):null;};
+          const points=stages.map(s=>number('30:'+s)),full=number('30:');
+          if(points.some(v=>v==null)||full==null||points.reduce((a,b)=>a+b,0)>full){valid=false;break;}
+          totals.push(points[period-1]);codes.push(stats.get('1:'));
+        }
+        if(!valid||!codes.every(v=>['1','2','3'].includes(v)))continue;
+        selected.push({eventId:String(game.event_iid),total:totals[0]+totals[1]});seen.add(String(game.event_iid));
+      }
+      if(selected.length<3)return no('нужно минимум три совместимых прошлых матча каждой команды');
+      samples.push(selected);
+    }
+    const weighted=new Map();
+    for(const team of samples)for(const sample of team){
+      const old=weighted.get(sample.eventId);
+      if(old&&old.total!==sample.total)return no('противоречивый итог одной исторической игры');
+      weighted.set(sample.eventId,{total:sample.total,weight:(old?.weight||0)+.5/team.length});
+    }
+    const observations=[...weighted.values()],mean=observations.reduce((s,r)=>s+r.weight*r.total,0);
+    if(!(mean>0))return no('нет положительного исторического ориентира');
+    const sumSquares=observations.reduce((s,r)=>s+r.weight*r.weight,0);
+    const variance=observations.reduce((s,r)=>s+r.weight*(r.total-mean)**2,0)/Math.max(1e-9,1-sumSquares);
+    // Moment-matched Gamma prior, capped at one observed period's exposure.
+    // Sparse history cannot act like dozens of independent model votes.
+    const alpha=Math.min(mean,mean*mean/Math.max(mean,variance-mean)),beta=alpha*(length/60)/mean;
+    return {ready:true,policy:'pari-compatible-period-moments-v1',alpha,beta,mean,variance,
+      samples:samples.map(s=>s.length),uniqueGames:weighted.size,competitionId:h.competition_id,seasonId:h.season_id,
+      period,periodCount:count,periodLengthSeconds:length,calibrated:false,status:'shadow',
+      limitation:'Historical scoring context; opponent strength and lineup transfer not validated'};
+  }
   function quarterPosterior(input){
     const count=x=>x!=null&&typeof x!=="boolean"&&String(x).trim()!==""&&Number.isInteger(Number(x))&&Number(x)>=0;
     const seconds=x=>x!=null&&typeof x!=="boolean"&&String(x).trim()!==""&&Number.isFinite(Number(x));
@@ -23,14 +74,18 @@
     if(!Number.isFinite(current)||current<0||!Number.isFinite(elapsedSeconds)||!Number.isFinite(periodLengthSeconds)||
        periodLengthSeconds<300||periodLengthSeconds>1200||elapsedSeconds<0||elapsedSeconds>periodLengthSeconds)
       return {ready:false,reason:"некорректный счёт или таймер"};
-    if(elapsedSeconds<180&&completed.length===0&&!hasAggregatePrior)
+    const history=input.historyPrior;
+    const historyReady=history?.ready===true&&history.policy==='pari-compatible-period-moments-v1'&&
+      Number.isFinite(history.alpha)&&history.alpha>0&&Number.isFinite(history.beta)&&history.beta>0&&history.periodLengthSeconds===periodLengthSeconds;
+    if(history!=null&&!historyReady)return {ready:false,reason:'исторический prior не прошёл проверку'};
+    if(elapsedSeconds<180&&completed.length===0&&!hasAggregatePrior&&!historyReady)
       return {ready:false,reason:"первые 3 минуты без исторического ориентира — недостаточно данных"};
     const periodMinutes=periodLengthSeconds/60,elapsedMinutes=elapsedSeconds/60,remainingMinutes=(periodLengthSeconds-elapsedSeconds)/60;
     // Jeffreys Gamma(1/2, 0) prior; completed quarters contribute observed points
     // and their exact playing-time exposure. Current-quarter points/time update it.
     const completedPoints=hasAggregatePrior?aggregatePriorPoints:completed.reduce((sum,x)=>sum+x,0);
-    const priorAlpha=0.5+completedPoints;
-    const priorExposure=hasAggregatePrior?aggregatePriorExposureSeconds/60:completed.length*periodMinutes;
+    const priorAlpha=0.5+completedPoints+(historyReady?history.alpha:0);
+    const priorExposure=(hasAggregatePrior?aggregatePriorExposureSeconds/60:completed.length*periodMinutes)+(historyReady?history.beta:0);
     const priorQuarterCount=Number.isInteger(Number(input.priorQuarterCount))?Number(input.priorQuarterCount):completed.length;
     const alpha=priorAlpha+current,beta=priorExposure+elapsedMinutes;
     if(!(alpha>0)||!(beta>0))return {ready:false,reason:"недостаточная экспозиция для оценки темпа"};
@@ -41,7 +96,7 @@
     const priorMean=completed.length?completed.reduce((sum,x)=>sum+x,0)/completed.length:null;
     return {ready:true,current,elapsedSeconds,remainingSeconds:periodLengthSeconds-elapsedSeconds,
       alpha,beta,remainingMinutes,expectedRemaining,varianceRemaining,meanUncertaintyVariance,meanUncertaintySd,
-      projection:current+expectedRemaining,priorQuarterCount,priorQuarterMean:priorMean,
+      projection:current+expectedRemaining,priorQuarterCount,priorQuarterMean:priorMean,historyPrior:historyReady?history:null,
       priorAlpha,priorExposure,completedPoints,completedQuarterTotals:completed.slice(),priorIsAggregate:hasAggregatePrior,periodMinutes,
       quality:priorQuarterCount>=2&&elapsedSeconds>=180?"ограниченная · prior по сумме завершённых периодов":
         priorQuarterCount===1?"низкая · prior по одному периоду":"низкая · недостаточно истории",
@@ -333,6 +388,8 @@
     for(const target of [periodCount===2?"half":"quarter","match"]){
       const f=input[target];
       if(!f?.ready)continue;
+      const statisticsReady=f.statisticsReady??input.statisticsReady;
+      const statisticsMissing=f.statisticsMissing??input.statisticsMissing??[];
       for(const x of f.probabilities||[]){
         const reasons=[];
         if(badData)reasons.push("data");
@@ -343,7 +400,7 @@
            (target==="half"?(input.elapsedSeconds<480||input.elapsedSeconds>960):
              (input.elapsedSeconds<240||input.elapsedSeconds>480)))reasons.push("window");
         if(f.preliminary)reasons.push("preliminary");
-        if(input.statisticsReady!==true)reasons.push("context");
+        if(statisticsReady!==true)reasons.push("context");
         if(input.regime?.candidate)reasons.push("regime");
         const values=[x.pOver,x.pUnder,x.pPush??0];
         const valid=x.line!=null&&Number.isFinite(Number(x.line))&&!x.stale&&
@@ -371,7 +428,7 @@
           status:critical?"shadow":"research",priority:false,calibrated:false,modelVersion:MODEL_VERSION,
           calculationAvailable:!badData&&modelInputsReady,calculationModel:f.model||'score_clock',
           calculationMissing:f.requiredStatisticsMissing||[],
-          predictionIncludesOvertime:false,regime:input.regime||null,statisticsReady:input.statisticsReady===true,statisticsMissing:input.statisticsMissing||[],market,comparison,reasonCodes:reasons,reasons:reasons.map(r=>REASONS[r])});
+          predictionIncludesOvertime:false,regime:input.regime||null,statisticsReady:statisticsReady===true,statisticsMissing,market,comparison,reasonCodes:reasons,reasons:reasons.map(r=>REASONS[r])});
       }
     }
     return result.sort((a,b)=>b.probability-a.probability||(a.target<b.target?-1:a.target>b.target?1:0)||a.line-b.line);
@@ -466,6 +523,6 @@
       automaticPriorityEnabled:false,calibrated:false,
       reasons:Object.entries(reasons).map(([code,lines])=>({code,lines,label:REASONS[code]||code})).sort((a,b)=>b.lines-a.lines||(a.code<b.code?-1:a.code>b.code?1:0))};
   }
-  return {scoringDrought,scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
+  return {historicalPeriodContext,scoringDrought,scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
     summarizeSignals,selectPrioritySignals,evaluateSignals,marketComparison,MODEL_VERSION};
 });

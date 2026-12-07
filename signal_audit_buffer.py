@@ -8,6 +8,7 @@ import time
 
 _LOCK = threading.RLock()
 _STATE = {'schema': 1, 'generation': 0, 'started_at': 0, 'events': {}, 'last_completed': None}
+_LATEST = {}
 MAX_EVENTS = 10
 MAX_EVENT_BYTES = 2_000_000
 
@@ -29,19 +30,30 @@ def observe(events):
         for event in events:
             identity = str(event.get('id'))
             item = _STATE['events'].get(identity)
-            if not item or item['complete']:
+            if not item or item.get('match_final_confirmed'):
                 continue
             raw = json.dumps(event, ensure_ascii=False, sort_keys=True, default=str).encode()
             digest = hashlib.sha256(raw).hexdigest()
             if digest == item['last_digest']:
                 continue
             packed = base64.b64encode(gzip.compress(raw)).decode()
+            encoding='full-v1'
+            previous=_LATEST.get(identity)
+            if previous is None and item['snapshots']:
+                previous=latest_snapshot(identity)
+            current=json.loads(raw)
+            if previous is not None:
+                delta={'set':{k:v for k,v in current.items() if k not in previous or previous[k]!=v},
+                       'remove':[k for k in previous if k not in current]}
+                small=base64.b64encode(gzip.compress(json.dumps(delta,ensure_ascii=False,sort_keys=True).encode())).decode()
+                if len(small)<len(packed):packed,encoding=small,'top-level-delta-v1'
             if item['bytes'] + len(packed) > MAX_EVENT_BYTES:
                 item['capture_limited'] = True
                 continue
-            item['snapshots'].append({'received_at': time.time(), 'data_gzip_b64': packed})
+            item['snapshots'].append({'received_at': time.time(), 'encoding':encoding, 'data_gzip_b64': packed})
             item['bytes'] += len(packed)
             item['last_digest'] = digest
+            _LATEST[identity]=current
 
 
 def update_results(rows):
@@ -61,12 +73,28 @@ def export_state():
         return json.loads(json.dumps(_STATE))
 
 
-def latest_snapshot(identity):
+def iter_snapshots(identity):
     with _LOCK:
         item = _STATE['events'].get(str(identity))
-        snapshots = item.get('snapshots', []) if item else []
-        if not snapshots:return None
-        return json.loads(gzip.decompress(base64.b64decode(snapshots[-1]['data_gzip_b64'])))
+        snapshots = list(item.get('snapshots', [])) if item else []
+    current=None
+    for snapshot in snapshots:
+        value=json.loads(gzip.decompress(base64.b64decode(snapshot['data_gzip_b64'])))
+        if snapshot.get('encoding')=='top-level-delta-v1':
+            if current is None:raise ValueError('Delta without initial snapshot')
+            for key in value['remove']:current.pop(key,None)
+            current.update(value['set'])
+        else:current=value
+        yield {'received_at':snapshot['received_at'],'event':json.loads(json.dumps(current))}
+
+
+def latest_snapshot(identity):
+    with _LOCK:
+        if str(identity) in _LATEST:return json.loads(json.dumps(_LATEST[str(identity)]))
+        last=None
+        for snapshot in iter_snapshots(identity):last=snapshot['event']
+        if last is not None:_LATEST[str(identity)]=last
+        return last
 
 
 def import_state(state):
@@ -80,6 +108,7 @@ def import_state(state):
     with _LOCK:
         if state.get('generation', 0) > _STATE['generation']:
             _STATE.update(state)
+            _LATEST.clear()
         elif state.get('generation', 0) == _STATE['generation']:
             for identity, item in state['events'].items():
                 if identity not in _STATE['events'] and len(_STATE['events']) < MAX_EVENTS:
@@ -99,6 +128,7 @@ def acknowledge(generation, deployed_commit, report_digest):
         receipt = {'generation': generation, 'events': list(_STATE['events']),
                    'commit': deployed_commit, 'report_digest': report_digest, 'completed_at': time.time()}
         _STATE.update(generation=generation+1, started_at=time.time(), events={}, last_completed=receipt)
+        _LATEST.clear()
         return receipt
 
 
