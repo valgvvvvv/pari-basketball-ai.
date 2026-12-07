@@ -15,6 +15,7 @@ config=json.loads((RUNTIME/'settings.json').read_text(encoding='utf-8'))
 state={}
 if a.action=='ack':
     if a.generation is None or not a.commit or not a.report:raise SystemExit('Generation, verified commit and report required')
+    state.update(schema=1,rows=[])
     state['audit_ack']={'generation':a.generation,'deployed_commit':a.commit,'report_digest':hashlib.sha256(a.report.read_bytes()).hexdigest()}
 body=gzip.compress(json.dumps({'owner':str(config['SIGNAL_CHAT_ID']),'state':state}).encode())
 stamp=str(int(time.time()));signature=hmac.new(config['SIGNAL_BOT_TOKEN'].encode(),stamp.encode()+b'.'+body,hashlib.sha256).hexdigest()
