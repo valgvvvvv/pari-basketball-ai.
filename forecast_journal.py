@@ -100,6 +100,15 @@ def record(evaluations, source_hash):
         db.close()
 
 
+def sent_receipts():
+    """Recovery needs receipts only, never compressed full match snapshots."""
+    db=connect()
+    try:
+        return [(identity,json.loads(payload)) for identity,payload in
+            db.execute("SELECT forecast_id,payload FROM notifications WHERE state='sent' ORDER BY rowid")]
+    finally:db.close()
+
+
 def export_rows(deliveries_only=False):
     db = connect()
     try:

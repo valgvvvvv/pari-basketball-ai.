@@ -110,3 +110,12 @@ class TelegramAITests(unittest.TestCase):
                 self.assertIn(123,[call.kwargs['message_id'] for call in transport.call_args_list])
                 self.assertEqual(transport.call_args_list[0].kwargs['message_id'],123)
         asyncio.run(run())
+
+    def test_receipt_recovery_skips_existing_and_does_not_load_full_snapshots(self):
+        receipt={'state':'sent','card':self.card,'original_text':'entry','telegram_message_id':123,'at_utc':'2026-12-07T20:00:00+00:00'}
+        with patch.object(life,'rows',return_value=[{'id':'known'}]),patch.object(life,'register') as register,\
+             patch('forecast_journal.sent_receipts',return_value=[('known',receipt),('missing',receipt),('missing',receipt)]),\
+             patch('forecast_journal.export_rows') as heavy:
+            self.assertEqual(signals.restore_journal_receipts(),1)
+            register.assert_called_once();heavy.assert_not_called()
+            self.assertEqual(register.call_args.args[0]['forecast_id'],'missing')

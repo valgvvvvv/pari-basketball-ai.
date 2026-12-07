@@ -714,13 +714,14 @@ async def delivery_loop():
 def restore_journal_receipts():
     import forecast_journal
     restored = 0
-    for row in forecast_journal.export_rows(deliveries_only=True):
-        for receipt in row.get('notifications', []):
-            card = receipt.get('card')
-            if receipt.get('state') == 'sent' and receipt.get('original_text') and card:
-                lifecycle.register({**card, 'forecast_id': row['id']}, receipt['telegram_message_id'],
-                                   receipt['original_text'], lifecycle.stamp(receipt['at_utc']))
-                restored += 1
+    known={row['id'] for row in lifecycle.rows()}
+    for identity,receipt in forecast_journal.sent_receipts():
+        if identity in known:continue
+        card = receipt.get('card')
+        if receipt.get('state') == 'sent' and receipt.get('original_text') and card:
+            lifecycle.register({**card, 'forecast_id': identity}, receipt['telegram_message_id'],
+                               receipt['original_text'], lifecycle.stamp(receipt['at_utc']))
+            known.add(identity);restored += 1
     return restored
 
 
