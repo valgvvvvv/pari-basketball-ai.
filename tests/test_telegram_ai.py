@@ -86,3 +86,26 @@ class TelegramAITests(unittest.TestCase):
                 self.assertIn('ИИ — получен позже',transport.call_args.kwargs['text'])
         asyncio.run(run())
         self.assertTrue(life.rows()[0]['edited_hash'])
+
+    def test_old_verification_budget_does_not_starve_new_ai_edit(self):
+        records=[];groups={}
+        result={'state':'won','score':[20,18],'total':38,'evidence':{'source':'PARI'}}
+        for n in range(8):
+            row={'id':str(n),'message_id':n+10,'sent_at':self.now,'payload':{
+                'event':str(n),'teams':'A — B','signal':self.signal,'original_text':'old'},'result':result}
+            row['edited_hash']=life.edit_hash(life.group_text([row]));records.append(row);groups[n+10]=[row]
+        row={'id':'new','message_id':123,'sent_at':self.now,'payload':{**self.card,'original_text':signals.message_for(self.card),
+            'ai_followup':self.answer},'result':None,'edited_hash':None}
+        previous={**records[0],'message_id':123,'id':'previous'}
+        records += [previous,row];groups[123]=[previous,row]
+        async def run():
+            with patch.object(signals,'enabled',return_value=True),patch.dict(os.environ,{'SIGNAL_CHAT_ID':'123'}),\
+                 patch.object(signals,'RESULT_LOCK',asyncio.Lock()),patch.object(signals,'FINAL_CHECK_LOCK',asyncio.Lock()),\
+                 patch.object(signals,'STATUS',{}),patch.object(signals,'_TELEGRAM_TEXT_VERIFIED',set()),\
+                 patch.object(signals,'telegram',new_callable=AsyncMock) as transport,\
+                 patch.object(life,'rows',return_value=records),patch.object(life,'rows_for_message',side_effect=lambda n:groups[n]),\
+                 patch.object(life,'mark_edited'),patch('signal_results.check_finals',new_callable=AsyncMock,return_value={}),\
+                 patch('forecast_journal.reconcile_lifecycle',return_value={}):
+                await signals.results_once()
+                self.assertIn(123,[call.kwargs['message_id'] for call in transport.call_args_list])
+        asyncio.run(run())

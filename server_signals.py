@@ -764,9 +764,9 @@ async def results_once():
                                   and verification_key not in _TELEGRAM_TEXT_VERIFIED)
             if hash_matches and not needs_verification:
                 continue
-            if needs_verification and forced_verification_budget <= 0:
+            if needs_verification and hash_matches and forced_verification_budget <= 0:
                 continue
-            if needs_verification:
+            if needs_verification and hash_matches:
                 forced_verification_budget -= 1
             try:
                 await telegram('editMessageText', chat_id=int(os.environ['SIGNAL_CHAT_ID']),
