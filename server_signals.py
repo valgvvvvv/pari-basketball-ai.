@@ -759,6 +759,15 @@ async def results_once():
                 if 'message is not modified' not in str(exc).lower() and 'message not modified' not in str(exc).lower():
                     edit_failed = True
                     STATUS['result_edit_error'] = 'Telegram edit failed; retry scheduled'
+                    # A restored checkpoint may contain an old/deleted Telegram
+                    # message that can no longer be edited.  It must not consume
+                    # the bounded verification budget on every pass and starve
+                    # newer settled messages.  Only suppress this best-effort
+                    # re-verification when the persisted hash already says that
+                    # the edit was acknowledged before the restart.  A genuinely
+                    # new result (hash mismatch) continues retrying until success.
+                    if needs_verification and hash_matches:
+                        _TELEGRAM_TEXT_VERIFIED.add(verification_key)
                     continue
             for row in group:
                 await asyncio.to_thread(lifecycle.mark_edited, row['id'], text)
