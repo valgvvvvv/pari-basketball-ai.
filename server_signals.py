@@ -368,12 +368,12 @@ def public_status():
             'audit_batch': signal_audit_buffer.status(),
             'pending_notifications': len(PENDING),
             'telegram_retry_after_seconds': round(max(0, _TELEGRAM_RETRY_UNTIL-time.time()), 1),
-            'daily_report_timezone': 'Europe/Moscow', 'daily_report_hour': 23, 'enabled': enabled(), 'notification_mode': notification_mode(), 'state_persistent': False,
+            'daily_report_timezone': 'Europe/Moscow', 'daily_report_hour': 23, 'enabled': enabled(), 'notification_mode': notification_mode(), 'state_persistent': os.environ.get('PARI_LOCAL_MODE') == '1',
             'age_seconds': round(age, 1) if age is not None else None,
             'detector_fresh': age is not None and 0 <= age <= 90,
             'checkpoint_ready': STATUS.get('checkpoint_ready') is True,
             'delivery_waiting_for_checkpoint': STATUS.get('delivery_waiting_for_checkpoint', False),
-            'limitation': 'Runs while the free Render service is awake; state is lost after ephemeral disk resets.'}
+            'limitation': ('Local PC must remain on and connected; state is checkpointed on disk.' if os.environ.get('PARI_LOCAL_MODE') == '1' else 'Runs while the free Render service is awake; state is lost after ephemeral disk resets.')}
 
 
 async def deliver(cards, current_only=False):

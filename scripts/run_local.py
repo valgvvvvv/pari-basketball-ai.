@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
 RUNTIME=ROOT/'.local-runtime'
@@ -47,6 +48,7 @@ os.environ.update(SIGNAL_SERVER_ENABLED='1',SIGNAL_EXPERIMENTAL_ENABLED='1',
     LEARNING_STATE_PATH=str(RUNTIME/'learning.sqlite3'),
     FORECAST_JOURNAL_PATH=str(RUNTIME/'forecasts.sqlite3'),
     PARI_LOCAL_MODE='1')
+os.environ['RENDER_GIT_COMMIT']=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
 import signal_lifecycle
 import signal_audit_buffer
 import server_signals
