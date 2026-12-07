@@ -220,13 +220,20 @@ async def check_finals():
         return diagnostics
     async with httpx.AsyncClient(timeout=6, follow_redirects=True) as client:
         ids = list(dict.fromkeys(r['payload']['event'] for r in records))
-        chosen = (ids+ids)[_CURSOR:_CURSOR+min(12, len(ids))]
+        import signal_audit_buffer
+        batch_ids=set(signal_audit_buffer.export_state()['events'])
+        priority=list(dict.fromkeys(r['payload']['event'] for r in records
+                      if r['payload']['event'] in batch_ids and not r.get('result')))
+        remaining_ids=[i for i in ids if i not in priority]
+        cursor=_CURSOR % len(remaining_ids) if remaining_ids else 0
+        count=min(max(0,12-len(priority)),len(remaining_ids))
+        chosen=priority[:12]+(remaining_ids+remaining_ids)[cursor:cursor+count]
         chosen_ids = set(chosen)
         # Keep each pass bounded on the free 512 MiB instance. Expanding every
         # pending payload here used to restart Render before Telegram edits.
         records = [r for r in records if r['payload']['event'] in chosen_ids]
         diagnostics['queried_events'] = len(chosen)
-        _CURSOR = (_CURSOR+len(chosen)) % len(ids)
+        _CURSOR = (cursor+count) % len(remaining_ids) if remaining_ids else 0
         semaphore = asyncio.Semaphore(4)
         async def load_primary(identity):
             if identity in _PRIMARY and time.monotonic()-_PRIMARY[identity][0] < 30:
