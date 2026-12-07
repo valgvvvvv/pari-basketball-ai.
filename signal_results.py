@@ -167,10 +167,13 @@ async def check_finals():
                    'secondary_settled': 0, 'queried_events': 0}
     if not records:
         return diagnostics
-    state = life.export_state()
     async with httpx.AsyncClient(timeout=6, follow_redirects=True) as client:
         ids = list(dict.fromkeys(r['payload']['event'] for r in records))
         chosen = (ids+ids)[_CURSOR:_CURSOR+min(12, len(ids))]
+        chosen_ids = set(chosen)
+        # Keep each pass bounded on the free 512 MiB instance. Expanding every
+        # pending payload here used to restart Render before Telegram edits.
+        records = [r for r in records if r['payload']['event'] in chosen_ids]
         diagnostics['queried_events'] = len(chosen)
         _CURSOR = (_CURSOR+len(chosen)) % len(ids)
         semaphore = asyncio.Semaphore(4)
@@ -220,10 +223,11 @@ async def check_finals():
         for row in records:
             for _, results in _CACHE.values():
                 final = results.get(row['payload']['event'])
-                evidence = final_evidence(row, final, state.get('evidence', {}).get(row['payload']['event']))
+                evidence = final_evidence(row, final, life.evidence_for(row['payload']['event']))
                 if evidence:
                     life.save_result(row['id'], life.result_for(row, evidence))
                     diagnostics['secondary_settled'] += 1
                     break
     diagnostics['pending_after'] = sum(not r.get('result') for r in life.rows())
     return diagnostics
+

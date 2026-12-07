@@ -19,7 +19,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-04-two-tier-quarter-notifications-v13',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-07-result-message-sync-v14',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -34,6 +34,7 @@ RESULT_WAKE = asyncio.Event()
 _TELEGRAM_CLIENT = None
 _TELEGRAM_LOOP = None
 _TELEGRAM_RETRY_UNTIL = 0
+_TELEGRAM_TEXT_VERIFIED = set()
 
 
 class TelegramRetryAfter(RuntimeError):
@@ -720,6 +721,10 @@ async def results_once():
     except Exception as exc:
         STATUS['research_reconciliation'] = {'error':type(exc).__name__}
     edit_failed = False
+    # A checkpoint can say an edit succeeded even when a later ephemeral
+    # restart restored an older Telegram-visible state. Re-verify a bounded
+    # number of settled messages per pass. New result hashes still edit at once.
+    forced_verification_budget = 8
     for message_id in dict.fromkeys(row['message_id'] for row in records):
         async with RESULT_LOCK:
             # A delivery may have appended a new line while finals were loading.
@@ -731,8 +736,18 @@ async def results_once():
             if (len(group) == 1 and not group[0].get('result')
                     and text == group[0]['payload']['original_text']):
                 continue
-            if all(row.get('edited_hash') == lifecycle.edit_hash(text) for row in group):
+            expected_hash = lifecycle.edit_hash(text)
+            verification_key = (os.environ.get('SIGNAL_LIFECYCLE_PATH', ''),
+                                message_id, expected_hash)
+            hash_matches = all(row.get('edited_hash') == expected_hash for row in group)
+            needs_verification = (any(row.get('result') for row in group)
+                                  and verification_key not in _TELEGRAM_TEXT_VERIFIED)
+            if hash_matches and not needs_verification:
                 continue
+            if needs_verification and forced_verification_budget <= 0:
+                continue
+            if needs_verification:
+                forced_verification_budget -= 1
             try:
                 await telegram('editMessageText', chat_id=int(os.environ['SIGNAL_CHAT_ID']),
                                message_id=message_id, text=text,
@@ -747,6 +762,7 @@ async def results_once():
                     continue
             for row in group:
                 await asyncio.to_thread(lifecycle.mark_edited, row['id'], text)
+            _TELEGRAM_TEXT_VERIFIED.add(verification_key)
     if not edit_failed:
         STATUS.pop('result_edit_error', None)
     counts = {}
@@ -758,7 +774,8 @@ async def results_once():
     # Publish already confirmed live-period outcomes before slow final lookups.
     # Newly found protocols wake the next edit pass immediately.
     async with FINAL_CHECK_LOCK:
-        STATUS['final_check_diagnostics'] = await signal_results.check_finals() or {}
+        diagnostics = await signal_results.check_finals()
+        STATUS['final_check_diagnostics'] = diagnostics if isinstance(diagnostics, dict) else {}
     if any(STATUS['final_check_diagnostics'].get(k, 0) for k in ('primary_settled', 'secondary_settled')):
         RESULT_WAKE.set()
 
@@ -766,6 +783,12 @@ async def results_once():
 async def daily_report_once(now=None):
     if not enabled() or STATUS.get('checkpoint_ready') is not True:
         return False
+    # Automatic reports belong to one predictable Moscow-time window. Manual
+    # /report previews remain available at any time and do not consume it.
+    if now is None:
+        local_now = datetime.now(lifecycle.MSK)
+        if local_now.hour != 23 or local_now.minute >= 30:
+            return False
     cutoff = lifecycle.latest_cutoff(now).timestamp()
     async with REPORT_LOCK:
         state = await asyncio.to_thread(lifecycle.report_state, cutoff)
@@ -855,3 +878,4 @@ async def commands_loop():
         except Exception as exc:
             STATUS['command_error'] = type(exc).__name__
         await asyncio.sleep(3)
+
