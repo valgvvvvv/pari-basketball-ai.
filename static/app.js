@@ -1490,6 +1490,11 @@ function classicBasketballModelAnalysis(ev,matchForecast,quarterForecast,kind="m
 function classicModelPanelHtml(){return "";}
 function combinedForecastReviewHtml(ev,matchForecast,quarterForecast){
   const sections=[];
+  const drought=window.PARIForecastCore.scoringDrought({snapshots:ev.recent_snapshots||[],period:Number(ev.period),
+    periodLengthSeconds:Number(ev.period_length_seconds),timerVerified:ev.timer_semantics_verified===true,nowMs:Date.now()});
+  if(drought.available)sections.push('<p><b>Ход результативности:</b> наблюдаемый отрезок без очков — не менее '+
+    formatElapsedClock(drought.scorelessSecondsLowerBound)+(drought.latePeriod?' · последние две минуты периода':'')+
+    '. После засухи вероятность попадания автоматически не повышается. Для объяснения нужны владения, броски и штрафные; концовка может как ускориться, так и замедлиться.</p>');
   for(const [target,forecast] of [['match',matchForecast?.estimate],['period',quarterForecast]]){
     const markets=(ev.verified_total_markets||[]).filter(m=>m.suspended!==true&&
       (target==='match'?m.target==='match':m.target==='quarter'&&Number(m.period)===Number(ev.period)));

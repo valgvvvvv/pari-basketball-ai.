@@ -219,6 +219,28 @@
       windowSeconds:90,metric:possessionChange?"scoring_and_possessions":"scoring_only",possessionChange,
       calibrated:false,policy:"disjoint-90s-marked-noise-v1"};
   }
+  function scoringDrought(input){
+    const unknown=reason=>({available:false,reason,probabilityAdjustment:0});
+    if(input.timerVerified!==true)return unknown('таймер не подтверждён');
+    const rows=[];
+    for(const r of input.snapshots||[]){
+      const m=/^(\d{1,2}):([0-5]\d)$/.exec(String(r.clock||'')),t=Date.parse(r.captured_at||'');
+      if(Number(r.period)!==input.period||!m||!Number.isFinite(t)||t>input.nowMs||
+         !Array.isArray(r.score)||r.score.length!==2||!r.score.every(x=>Number.isInteger(x)&&x>=0))continue;
+      const left=Number(m[1])*60+Number(m[2]);if(left>input.periodLengthSeconds)continue;
+      rows.push({t,left,score:r.score,total:r.score[0]+r.score[1]});
+    }
+    rows.sort((a,b)=>a.t-b.t);const end=rows.at(-1);
+    if(!end||input.nowMs-end.t>90000)return unknown('нет свежей истории');
+    let start=end;
+    for(let i=rows.length-2;i>=0;i--){const a=rows[i],b=rows[i+1];
+      if(b.t-a.t>90000||a.left<b.left||a.left-b.left>(b.t-a.t)/1000+5||a.score.some((v,j)=>v>b.score[j]))break;
+      if(a.total!==end.total)break;start=a;
+    }
+    return {available:true,scorelessSecondsLowerBound:start.left-end.left,
+      latePeriod:end.left>0&&end.left<=120,remainingSeconds:end.left,
+      probabilityAdjustment:0,interpretation:'Observed lower bound; no automatic rebound in scoring probability'};
+  }
   function regimeSensitivity(posterior,lines,regime){
     if(!posterior?.ready||!regime?.available||!regime.candidate||!Number.isFinite(posterior.remainingMinutes)||posterior.remainingMinutes<0)return [];
     return [["Недавняя результативность",regime.recentRate],["Возврат к предыдущему окну",regime.previousRate]].map(([name,rate])=>{
@@ -444,6 +466,6 @@
       automaticPriorityEnabled:false,calibrated:false,
       reasons:Object.entries(reasons).map(([code,lines])=>({code,lines,label:REASONS[code]||code})).sort((a,b)=>b.lines-a.lines||(a.code<b.code?-1:a.code>b.code?1:0))};
   }
-  return {scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
+  return {scoringDrought,scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
     summarizeSignals,selectPrioritySignals,evaluateSignals,marketComparison,MODEL_VERSION};
 });
