@@ -35,3 +35,11 @@ class AuditBufferTests(unittest.TestCase):
         b.select('a')
         with patch.object(b,'MAX_EVENT_BYTES',1): b.observe([{'id':'a','score':[1,2]}])
         self.assertEqual(b.status()['capture_limited'],1)
+
+    def test_restart_restores_snapshots(self):
+        b.select('a', {'score':[10,12], 'clock':'05:00'})
+        checkpoint=b.export_state()
+        b._STATE.update(events={})
+        b.import_state(checkpoint)
+        self.assertEqual(b.status()['selected'],1)
+        self.assertEqual(b.export_state()['events']['a']['snapshots'],checkpoint['events']['a']['snapshots'])

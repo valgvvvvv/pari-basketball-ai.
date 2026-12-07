@@ -361,9 +361,11 @@ async def say(text):
 
 
 def public_status():
+    import signal_audit_buffer
     checked = STATUS['checked_at_utc']
     age = (datetime.now(timezone.utc)-datetime.fromisoformat(checked)).total_seconds() if checked else None
     return {**STATUS, 'delivery_trigger': 'new_snapshot_event', 'delivery_retry_check_seconds': 1,
+            'audit_batch': signal_audit_buffer.status(),
             'pending_notifications': len(PENDING),
             'telegram_retry_after_seconds': round(max(0, _TELEGRAM_RETRY_UNTIL-time.time()), 1),
             'daily_report_timezone': 'Europe/Moscow', 'daily_report_hour': 23, 'enabled': enabled(), 'notification_mode': notification_mode(), 'state_persistent': False,
