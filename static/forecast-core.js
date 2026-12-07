@@ -130,6 +130,19 @@
         interval95:[result.low95,result.high95],probabilities:result.probabilities};
     });
   }
+  function scoringMixtureShadow(posterior,lines){
+    if(!posterior?.ready)return null;
+    const variants=[1,2,3].map(scoringUnit=>simulateQuarter({...posterior,scoringUnit},lines));
+    if(variants.some(v=>!v))return null;
+    return {status:'shadow',modelVersion:'marked-mixture-research-v1',calibrated:false,
+      projection:posterior.projection,independentModels:false,
+      probabilities:variants[0].probabilities.map((row,i)=>{
+        const pOver=variants.reduce((sum,v)=>sum+v.probabilities[i].pOver,0)/3;
+        const pUnder=variants.reduce((sum,v)=>sum+v.probabilities[i].pUnder,0)/3;
+        const pPush=variants.reduce((sum,v)=>sum+v.probabilities[i].pPush,0)/3;
+        return {...row,pOver,pUnder,pPush,direction:pOver>=pUnder?'ТБ':'ТМ'};
+      }),limitation:'Experimental dispersion mixture; no demonstrated direction accuracy gain'};
+  }
   function assessSensitivity(rows,variants){
     return (rows||[]).map(row=>{
       const direction=row.pOver>=row.pUnder?"ТБ":"ТМ";
@@ -431,6 +444,6 @@
       automaticPriorityEnabled:false,calibrated:false,
       reasons:Object.entries(reasons).map(([code,lines])=>({code,lines,label:REASONS[code]||code})).sort((a,b)=>b.lines-a.lines||(a.code<b.code?-1:a.code>b.code?1:0))};
   }
-  return {stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
+  return {scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
     summarizeSignals,selectPrioritySignals,evaluateSignals,marketComparison,MODEL_VERSION};
 });
