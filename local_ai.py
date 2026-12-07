@@ -201,10 +201,13 @@ def attach(data):
     """Keep the frozen answer in the existing ten-event audit, not a new archive."""
     with _LOCK:
         for event in data.get('events',[]):
-            result=copy.deepcopy(_RESULTS.get(str(event.get('id'))))
+            identity=str(event.get('id'))
+            event['local_ai_state']='disabled' if not enabled() else 'pending' if identity in _INPUTS else 'insufficient_data'
+            result=copy.deepcopy(_RESULTS.get(identity))
             if result:
                 result['stale']=event.get('period')!=result['period'] or event.get('score')!=result['score'] or time.time()-result['source_time']>90
                 event['local_ai_review']=result
+            else:event.pop('local_ai_review',None)
 
 
 def status():

@@ -236,7 +236,7 @@ def health():
 @app.get('/api/version')
 def build_version():
     commit=os.environ.get('RENDER_GIT_COMMIT','')
-    return {'version':app.version, 'release':'20261207-integrity-v30',
+    return {'version':app.version, 'release':'20261207-integrity-v31',
             'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
             'delivery_version':server_signals.STATUS['delivery_version']}
 
@@ -5261,7 +5261,9 @@ async def pari_live_events(catalog_only: bool = False):
                 and (_LIVE_API_REFRESH_TASK is None or _LIVE_API_REFRESH_TASK.done())):
             _LIVE_API_REFRESH_ATTEMPT = now
             _LIVE_API_REFRESH_TASK = asyncio.create_task(_refresh_live_for_api())
-        data = published['data']
+        # Overlay the latest tiny AI cache without mutating the shared LIVE snapshot.
+        data = {**published['data'],'events':[dict(e) for e in published['data'].get('events',[])]}
+        local_ai.attach(data)
         source_age = max(0,now-datetime.fromisoformat(data['checked_at_utc'].replace('Z','+00:00')).timestamp())
         return {**data,'snapshot_age_seconds':round(source_age,1),'snapshot_stale':source_age>90,
                 'refresh_pending':_LIVE_API_REFRESH_TASK is not None and not _LIVE_API_REFRESH_TASK.done()}

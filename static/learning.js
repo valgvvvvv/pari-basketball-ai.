@@ -2,6 +2,20 @@
   'use strict';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  function cardSummary(ev){
+    const r=ev.local_ai_review;
+    if(!r)return ev.local_ai_state==='disabled'?'':'<span class="live-match-meta forecast-pending ai-card-direction">ИИ: '+
+      (ev.local_ai_state==='pending'?'ожидает анализа':'недостаточно подтверждённых данных')+'</span>';
+    const age=Date.now()/1000-r.source_time;
+    const stale=r.stale===true||!finite(r.source_time)||age<0||age>90||Number(r.period)!==Number(ev.period)||
+      !Array.isArray(r.score)||!Array.isArray(ev.score)||r.score.length!==2||ev.score.length!==2||r.score.some((v,i)=>Number(v)!==Number(ev.score[i]));
+    const side={over:'ТБ',under:'ТМ'}[r.outlook];
+    const target=(Number(ev.period_count)===2?'Тайм ':'Q')+r.period;
+    const direction=side&&finite(r.line)?side+' '+r.line:'нет определённого направления';
+    return '<span class="'+(stale?'live-match-meta forecast-pending':'research-signal')+' ai-card-direction">ИИ'+
+      (stale?' · устаревший снимок':'')+': '+esc(target+' · '+direction)+
+      (finite(r.expected_total)?' · ориентир '+r.expected_total.toFixed(1)+' оч.':'')+' · не вероятность</span>';
+  }
   function localReviewHtml(d){
     if(d.status==='insufficient_data')return '<p>Для локального анализа нужны подтверждённые часы, счёт периода и расчётная линия.</p>';
     if(d.status==='pending')return '<p>Ожидает фонового анализа · '+esc(d.service?.model||'локальная модель')+'. Матчи и Telegram обновляются независимо.</p>'+
@@ -128,7 +142,7 @@
       }
     }catch(_e){panel.textContent='Не удалось получить статус обучаемой модели. Основные расчёты продолжают работать.';}
   }
-  const api={empirical,comparable,summary,render,status,localReviewHtml};
+  const api={empirical,comparable,summary,render,status,localReviewHtml,cardSummary};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   root.PARILearning=api;
   if(root.document){status();root.setInterval(status,60000);}

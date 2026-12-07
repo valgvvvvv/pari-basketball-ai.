@@ -2071,8 +2071,9 @@ async function refreshLiveMatches() {
           for(const s of signals)priorityCards.push({ev,signal:s,teams});
           const researchTag=research.length?'<span class="research-signal">◉ Направление прошло сценарии риска · точность не проверена</span>':"";
           const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
+          const aiTag=window.PARILearning?.cardSummary?window.PARILearning.cardSummary(ev):'';
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
-            (preview?'<span class="research-signal">'+escapeHtml(preview.direction+' '+preview.line)+' · '+(preview.probability*100).toFixed(1)+'% · оценка модели</span>':'')+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
+            (preview?'<span class="research-signal">'+escapeHtml(preview.direction+' '+preview.line)+' · '+(preview.probability*100).toFixed(1)+'% · оценка модели</span>':'')+aiTag+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
   
         } catch (renderError) {
           // A failed forecast/AI submodel must not hide source facts from the card.
