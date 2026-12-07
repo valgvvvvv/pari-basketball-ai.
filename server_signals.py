@@ -14,12 +14,13 @@ import tempfile
 
 import httpx
 import signal_lifecycle as lifecycle
+import local_ai
 from runtime_logging import emit_diagnostic
 
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-07-result-message-sync-v14',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-07-ai-comparison-v15',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -227,9 +228,10 @@ def notification_cards(result):
     return confirmed + preliminary
 
 def message_for(card):
+    ai_note=local_ai.telegram_line(card)
     if not card.get('experimental'):
         return lifecycle.clean_text('🔔 Сигнал\n' + card['teams'] + '\n' + card['label'] + '\n' + card['context'] +
-                '\n\nДетектор сервера · оценка модели не калибрована.\nhttps://pari-basketball-ai.onrender.com/')
+                ('\n'+ai_note if ai_note else '')+'\n\nДетектор сервера · оценка модели не калибрована.\nhttps://pari-basketball-ai.onrender.com/')
     signal = card['signal']
     target = ('Матч · основное время' if signal['target'] == 'match' else
               'Тайм ' + str(signal['period']) if signal['target'] == 'half' else 'Четверть Q' + str(signal['period']))
@@ -260,7 +262,7 @@ def message_for(card):
     return lifecycle.clean_text((heading + card['teams'] + '\n' + label +
             '\n' + stability_note + ('\n' + probability_note if probability_note else '') +
             '\n' + card.get('context', '') +
-            market_note +
+            market_note + ('\n'+ai_note if ai_note else '') +
             '\nИзменение линии — обновление наблюдения, а не новый вход.' +
             '\n\nПредварительное направление. Вероятность и преимущество не подтверждены независимой проверкой.' +
             '\nhttps://pari-basketball-ai.onrender.com/\n⏳ Ожидает подтверждения результата.'))
@@ -470,6 +472,7 @@ async def deliver(cards, current_only=False):
                 previous = [r for r in records if exposure_key(r['payload']) == exposure_key(card)]
                 root = min(previous, key=lambda r: r['sent_at']) if previous else None
                 card = {**card, 'update': bool(previous) or get(db, 'exposure:' + exposure_key(card)) == '1'}
+                card={**card,'ai_at_send':local_ai.for_signal(card)}
                 sent_at = time.time()
                 rendered = None
                 message_text = message_for(card)
@@ -478,7 +481,7 @@ async def deliver(cards, current_only=False):
                     if root:
                         candidate = {'id': card['forecast_id'], 'sent_at': sent_at,
                                      'payload': {'teams': card['teams'], 'signal': card['signal'],
-                                                 'original_text': message_text}, 'result': None}
+                                                 'original_text': message_text,'ai_at_send':card['ai_at_send']}, 'result': None}
                         shared = [r for r in records if r['message_id'] == root['message_id']]
                         rendered = lifecycle.group_text(shared+[candidate])
                         try:
@@ -508,7 +511,7 @@ async def deliver(cards, current_only=False):
                 STATUS['last_delivery_queue_seconds'] = round(max(0, sent_at-card.get('queued_at', sent_at)), 3)
                 RETRY_AT.pop(key, None)
                 try:
-                    lifecycle.register(card, result.get('message_id') if isinstance(result, dict) else None, message_for(card),
+                    lifecycle.register(card, result.get('message_id') if isinstance(result, dict) else None, message_text,
                                        result.get('date') if isinstance(result, dict) else None)
                     records.append({
                         'id': card['forecast_id'],
@@ -517,7 +520,7 @@ async def deliver(cards, current_only=False):
                         'payload': {'event': str(card['event']), 'teams': card['teams'],
                                     'signal': card['signal'], 'origin': card.get('origin', {}),
                                     'original_text': message_text, 'entry_state': card.get('entry_state'),
-                                    'delivery_review': card.get('delivery_review')},
+                                    'delivery_review': card.get('delivery_review'),'ai_at_send':card['ai_at_send']},
                         'result': None,
                     })
                     if root:

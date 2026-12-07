@@ -61,6 +61,6 @@ class LocalAITests(unittest.TestCase):
         self.assertEqual([g['event_iid'] for g in c['history']['teams'][0]['games']],['valid'])
 
     def test_existing_buffer_gets_answer_without_new_database(self):
-        with patch.object(ai,'_RESULTS',{'one':{'period':2,'score':[30,35],'source_time':time.time()}}):
+        with patch.dict(os.environ,{'PARI_LOCAL_MODE':'1'}),patch.object(ai,'_RESULTS',{'one':{'period':2,'score':[30,35],'source_time':time.time()}}):
             data={'events':[dict(self.event)]};ai.attach(data)
             self.assertFalse(data['events'][0]['local_ai_review']['stale'])

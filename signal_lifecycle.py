@@ -97,7 +97,7 @@ def register(card, message_id, text, sent_at=None):
         raise ValueError('Invalid saved signal')
     payload = {'event': str(card['event']), 'teams': card['teams'], 'signal': s,
                'original_text': text, 'origin': card.get('origin', {}), 'update': bool(card.get('update'))}
-    for key in ('entry_state','delivery_review'):
+    for key in ('entry_state','delivery_review','ai_at_send'):
         if card.get(key) is not None:
             payload[key] = card[key]
     db = connect()
@@ -277,6 +277,9 @@ def observe(events):
     finally:
         db.close()
     for row in rows():
+        observed=by_id.get(row['payload']['event'])
+        if observed:
+            save_ai_followup(row,observed)
         # Final/completed-period receipts are immutable until a dedicated final
         # protocol check; do not reopen SQLite for every old win on every tick.
         if row.get('result') and row['result'].get('evidence', {}).get('basis') != 'primary_threshold_crossed':
@@ -289,6 +292,38 @@ def observe(events):
             result = result_for(row, completed_period(row, event) or crossed_threshold(row, event))
             if result:
                 save_result(row['id'], result)
+
+
+def save_ai_followup(row,event):
+    """Append one explicitly later LLM answer; never rewrite entry or settled history."""
+    p=row['payload'];s=p['signal'];r=event.get('local_ai_review')or{}
+    if (row.get('result') or p.get('ai_followup') or (p.get('ai_at_send')or{}).get('status')!='pending' or
+            s.get('target') not in ('quarter','half') or event.get('period')!=s.get('period') or
+            r.get('status')!='shadow' or r.get('period')!=s.get('period')):return False
+    source=r.get('source_time');generated=r.get('generated_at');remaining=r.get('remaining_seconds')
+    if (not all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in (source,generated,remaining)) or
+            remaining<=0 or not -45<=source-row['sent_at']<=120 or
+            not row['sent_at']<=generated<=row['sent_at']+180 or now_ts()-source>90):return False
+    updated={**p,'ai_followup':r}
+    db=connect()
+    try:
+        changed=db.execute('UPDATE messages SET payload=? WHERE id=? AND result IS NULL AND json_extract(payload,\'$.ai_followup\') IS NULL',
+            (pack(updated),row['id'])).rowcount
+        db.commit()
+    finally:db.close()
+    if changed:row['payload']=updated
+    return bool(changed)
+
+
+def with_ai_text(row,text):
+    import local_ai
+    line=local_ai.telegram_line(row['payload'],settled=bool(row.get('result')))
+    if not line:return text
+    lines=text.splitlines();positions=[i for i,v in enumerate(lines) if v.startswith('🤖 ИИ')]
+    if positions:
+        first=positions[0];lines=[v for i,v in enumerate(lines) if i not in positions];lines.insert(first,line)
+        return '\n'.join(lines)
+    return text+'\n'+line
 
 
 def edited_text(row):
@@ -308,7 +343,7 @@ def edited_text(row):
         if row['payload']['signal']['target'] == 'match':
             suffix += '\nПроверено основное время, без ОТ; это исход прогноза, не расчёт ставки с ОТ.'
         suffix += '\nИсточник: ' + result['evidence']['source']
-    return text + suffix
+    return with_ai_text(row,text) + suffix
 
 
 def clean_text(text):
@@ -326,7 +361,7 @@ def group_text(records):
     """Render a message from immutable forecast rows, never erase old lines."""
     records = sorted(records, key=lambda row: (row['sent_at'], row['id']))
     if len(records) == 1:
-        return edited_text(records[0]) or clean_text(records[0]['payload']['original_text'])
+        return edited_text(records[0]) or with_ai_text(records[0],clean_text(records[0]['payload']['original_text']))
     first = records[0]['payload']
     header = '🔔 Сигнал · экспериментальный прогноз\n' + first['teams']
     marks = {'won': '✅ ЗАШЁЛ', 'lost': '❌ НЕ ЗАШЁЛ', 'push': '↔️ ВОЗВРАТ',
@@ -342,8 +377,11 @@ def group_text(records):
             line += f" · {label} {result['total']}"
         lines.append(line)
     tail = ''
+    import local_ai
+    ai=local_ai.telegram_line(records[-1]['payload'],settled=bool(records[-1].get('result')))
+    if ai:tail='\n\n'+ai
     if any('overtime' in r['payload']['signal'].get('reasonCodes', []) for r in records):
-        tail = '\n\nМатч рассчитан без ОТ; для рынка с ОТ не применять.'
+        tail += '\n\nМатч рассчитан без ОТ; для рынка с ОТ не применять.'
     # Telegram limits text to 4096 characters. Full history remains in the
     # lifecycle checkpoint and daily report even when a long match is condensed.
     shown = list(lines)

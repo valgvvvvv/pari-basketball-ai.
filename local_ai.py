@@ -23,6 +23,7 @@ _INPUTS = {}
 _RESULTS = {}
 _ATTEMPTS = {}
 _SELECTED = ('', 0)
+_SIGNALLED = {}
 _STATUS = {'state':'not_started','model':MODEL,'completed':0,'failures':0}
 RISK_LABELS={'missing_shots':'Не подтверждена статистика бросков','missing_fouls':'Не подтверждены командные фолы',
     'history_missing':'Нет пригодной истории команд','model_disagreement':'Расчёты расходятся',
@@ -130,6 +131,8 @@ def submit(data, result, histories=None):
             if key not in contexts:_RESULTS.pop(key,None);_ATTEMPTS.pop(key,None)
         for key in list(_ATTEMPTS):
             if key not in contexts:_ATTEMPTS.pop(key,None)
+        for key in list(_SIGNALLED):
+            if key not in contexts or time.time()-_SIGNALLED[key]>180:_SIGNALLED.pop(key,None)
     _WAKE.set()
 
 
@@ -164,6 +167,7 @@ def _run():
             now=time.time()
             eligible=[(k,c) for k,c in _INPUTS.items() if now-c['source_time']<=45 and now-_ATTEMPTS.get(k,0)>=60]
             eligible.sort(key=lambda item:(0 if item[0]==_SELECTED[0] and now-_SELECTED[1]<120 else 1,
+                0 if now-_SIGNALLED.get(item[0],0)<180 else 1,
                 0 if 240<=item[1]['period_length_seconds']-item[1]['remaining_seconds']<=480 else 1,_ATTEMPTS.get(item[0],0)))
             selected=copy.deepcopy(eligible[0]) if eligible else None
         if not selected:
@@ -174,6 +178,7 @@ def _run():
             answer=request(context)
             record={'status':'shadow','calibrated':False,'model':MODEL,'event_id':identity,'period':context['period'],
                 'score':context['score'],'clock':context['clock'],'line':context['line'],'source_time':context['source_time'],
+                'remaining_seconds':context['remaining_seconds'],
                 'generated_at':time.time(),'duration_seconds':round(time.time()-started,2),
                 'input_digest':hashlib.sha256(json.dumps(context,sort_keys=True).encode()).hexdigest(),**answer}
             with _LOCK:
@@ -199,6 +204,7 @@ def stop():
 
 def attach(data):
     """Keep the frozen answer in the existing ten-event audit, not a new archive."""
+    if not enabled():return
     with _LOCK:
         for event in data.get('events',[]):
             identity=str(event.get('id'))
@@ -225,3 +231,39 @@ def review(identity):
         result['age_seconds']=round(time.time()-result['source_time'],1)
         result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score'] or result['age_seconds']>90
         return result
+
+
+def for_signal(card):
+    """Fast cache read; never wait for inference before sending a signal."""
+    identity=str(card['event']);signal=card['signal']
+    with _LOCK:
+        _SIGNALLED[identity]=time.time();_WAKE.set()
+        result=copy.deepcopy(_RESULTS.get(identity))
+        context=_INPUTS.get(identity)
+        if not result or result.get('period')!=signal.get('period') or time.time()-result['source_time']>90:
+            return {'status':'pending'}
+        result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score']
+        return result
+
+
+def telegram_line(payload, settled=False):
+    if 'ai_at_send' not in payload:return ''
+    r=payload.get('ai_followup') or payload.get('ai_at_send') or {}
+    if r.get('status')!='shadow':
+        return '🤖 ИИ: сопоставимый прогноз не получен до исхода.' if settled else '🤖 ИИ: ожидает анализа; ответ будет добавлен сюда.'
+    signal=payload['signal'];side={'over':'ТБ','under':'ТМ'}.get(r.get('outlook'),'без направления')
+    label='🤖 ИИ'+(' — получен позже' if payload.get('ai_followup') else '')
+    target=('тайм ' if signal.get('target')=='half' else 'Q')+str(r.get('period'))
+    line=str(r.get('line','—'));center=r.get('expected_total')
+    text=f'{label}: {target} · {side} {line}'
+    if _finite(center):text+=f' · ориентир {center:.1f} оч.'
+    if r.get('stale'):text+=' · устаревший снимок'
+    if r.get('line')==signal.get('line') and side in ('ТБ','ТМ'):
+        text+=' · '+('совпадает' if side==signal.get('direction') else 'расходится')+' с основным'
+    elif r.get('line')!=signal.get('line'):text+=' · другая линия, прямое сравнение некорректно'
+    try:
+        from datetime import timezone, timedelta
+        at=datetime.fromtimestamp(r['source_time'],timezone(timedelta(hours=3))).strftime('%H:%M:%S')
+        text+=' · снимок '+at+' МСК / '+str(r.get('clock','—'))
+    except (KeyError,ValueError,TypeError):pass
+    return text+' · не вероятность.'
