@@ -62,6 +62,19 @@ def _finite(value):
     return not isinstance(value,bool) and isinstance(value,(int,float)) and math.isfinite(value)
 
 
+def numeric_context_ready(context):
+    """A forecast is possible, not necessarily independently validated."""
+    current=context['current_period_points']
+    anchors=[(context.get('base')or{}).get('center'),
+             (context.get('completed_period_reference')or{}).get('mean_total')]
+    historical=context.get('historical_variant')or{}
+    if historical.get('ready') is True:anchors.append(historical.get('projection'))
+    learned=context.get('learned')or{}
+    if learned.get('status')=='ready':anchors.append(learned.get('center'))
+    return any(_finite(x) and x>current for x in anchors) or (
+        context['period_length_seconds']-context['remaining_seconds']>=180 and current>0)
+
+
 def _past_game(game):
     return {'event_iid':game.get('event_iid'),'start_time':game.get('start_time'),
         'competition_id':game.get('competition_id'),'season_id':game.get('season_id'),
@@ -181,6 +194,9 @@ def submit(data, result, histories=None):
         if context:contexts[context['event_id']]=context
         else:blockers[str(event.get('id'))]=diagnostic.get('reason','unknown')
     with _LOCK:
+        changed_period={k for k,c in contexts.items() if k in _INPUTS and _INPUTS[k]['period']!=c['period']}
+        for key in changed_period:
+            _RESULTS.pop(key,None);_ATTEMPTS.pop(key,None);_FINGERPRINTS.pop(key,None)
         _INPUTS.clear();_INPUTS.update(contexts)
         _BLOCKERS.clear();_BLOCKERS.update(blockers)
         _EVENTS.clear();_EVENTS.extend([{k:e.get(k) for k in ('id','team1','team2','start_time','period','period_count',
@@ -203,17 +219,21 @@ def request(context):
         'games':[{'start_time':g.get('start_time'),'participants':g.get('participants',[])} for g in t.get('games',[])]}
         for t in context['history'].get('teams',[])]
     compact['source_age_seconds']=round(max(0,time.time()-context['source_time']),1)
+    compact['numeric_required']=numeric_context_ready(context)
     compact['statistics']=[[r.get(k) for k in ('metric_key','home','away','period')] for r in context['statistics']]
     compact['recent_snapshots']=[[r.get(k) for k in ('period','clock','score','period_scores')] for r in context['recent_snapshots']]
     compact['agents']=context['agents'].get('votes')
     compact['outcome_feedback']=experience.feedback(context)
+    schema=copy.deepcopy(SCHEMA)
+    if compact['numeric_required']:schema['properties']['expected_total']={'type':'number'}
     with httpx.Client(trust_env=False,timeout=75) as client:
-        response=client.post(URL+'/api/chat',json={'model':MODEL,'stream':False,'think':False,'format':SCHEMA,
+        response=client.post(URL+'/api/chat',json={'model':MODEL,'stream':False,'think':False,'format':schema,
             'keep_alive':'10m','options':{'temperature':0,'num_ctx':4096,'num_predict':180,'num_thread':4},
-            'messages':[{'role':'system','content':FAST_SYSTEM},{'role':'user','content':json.dumps(compact,ensure_ascii=False,separators=(',',':'))}]})
+            'messages':[{'role':'system','content':FAST_SYSTEM+'\nWhen numeric_required=true, provide a cautious numeric final-period estimate using the supplied scoring anchors/time. Missing shots or fouls belongs in risks, not a null answer. Keep summary brief.'},{'role':'user','content':json.dumps(compact,ensure_ascii=False,separators=(',',':'))}]})
         response.raise_for_status();body=response.json()
     if body.get('done_reason')=='length':raise ValueError('truncated_response')
     answer=validate(json.loads(body['message']['content']),context)
+    if compact['numeric_required'] and answer['expected_total'] is None:raise ValueError('numeric_answer_missing_despite_scoring_context')
     answer['experience_cases_used']=len(compact['outcome_feedback']['cases'])
     with _LOCK:
         _STATUS['last_prompt_tokens']=body.get('prompt_eval_count')
@@ -234,6 +254,8 @@ def queue_rank(item,now):
     age=min(180,now-_ATTEMPTS[identity]) if identity in _ATTEMPTS else 90
     boost=30 if identity==_SELECTED[0] and now-_SELECTED[1]<120 else 0
     if now-_SIGNALLED.get(identity,0)<180:boost+=20
+    cached=_RESULTS.get(identity)or{}
+    if cached.get('period')!=c.get('period'):boost+=30
     if 240<=c['period_length_seconds']-c['remaining_seconds']<=480:boost+=10
     return (-age-boost,_ATTEMPTS.get(identity,0))
 
@@ -278,7 +300,8 @@ def _run():
                 'generated_at':time.time(),'duration_seconds':round(time.time()-started,2),
                 'input_digest':hashlib.sha256(json.dumps(context,sort_keys=True).encode()).hexdigest(),**answer}
             with _LOCK:
-                if identity in _INPUTS:_RESULTS[identity]=record
+                latest=_INPUTS.get(identity)
+                if latest and latest['period']==context['period']:_RESULTS[identity]=record
                 _STATUS.update(state='ready',error=None,last_duration_seconds=record['duration_seconds'],completed=_STATUS['completed']+1)
                 latest=_INPUTS.get(identity)
             if latest and latest['period']==context['period'] and latest['remaining_seconds']>0:
@@ -286,7 +309,7 @@ def _run():
                 except Exception as exc:
                     with _LOCK:_STATUS['experience_error']=type(exc).__name__
         except Exception as exc:
-            with _LOCK:_STATUS.update(state='unavailable',error=type(exc).__name__,failures=_STATUS['failures']+1)
+            with _LOCK:_STATUS.update(state='unavailable',error=type(exc).__name__,error_reason=str(exc)[:100] if isinstance(exc,ValueError) else None,failures=_STATUS['failures']+1)
             _STOP.wait(5)
 
 
@@ -312,7 +335,7 @@ def attach(data):
             event['local_ai_state']='disabled' if not enabled() else 'pending' if identity in _INPUTS else 'insufficient_data'
             event['local_ai_reason']=_BLOCKERS.get(identity)
             result=copy.deepcopy(_RESULTS.get(identity))
-            if result:
+            if result and result.get('period')==event.get('period'):
                 result['stale']=event.get('period')!=result['period'] or event.get('score')!=result['score'] or time.time()-result['source_time']>90
                 event['local_ai_review']=result
             else:event.pop('local_ai_review',None)
@@ -330,7 +353,7 @@ def review(identity):
         _SELECTED=(str(identity),time.time());_WAKE.set()
         result=copy.deepcopy(_RESULTS.get(str(identity)))
         context=_INPUTS.get(str(identity))
-        if not result:return {'status':'pending' if context else 'insufficient_data','reason':_BLOCKERS.get(str(identity)),'service':status()}
+        if not result or (context and result.get('period')!=context['period']):return {'status':'pending' if context else 'insufficient_data','reason':_BLOCKERS.get(str(identity)),'service':status()}
         result['age_seconds']=round(time.time()-result['source_time'],1)
         result['outcome_memory']=experience.status()
         result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score'] or result['age_seconds']>90

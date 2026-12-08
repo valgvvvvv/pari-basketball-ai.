@@ -17,7 +17,8 @@
     const target=(Number(ev.period_count)===2?'Тайм ':'Q')+r.period;
     const direction=!finite(r.line)?'без линии':side?side+' '+r.line:'нет определённого направления';
     return '<span class="'+(stale?'live-match-meta forecast-pending':'research-signal')+' ai-card-direction">ИИ'+
-      (stale?' · '+(Number(r.period)!==Number(ev.period)?'оценка другой четверти':age>180?'оценка старше 3 минут':'оценка по снимку '+Math.max(0,Math.round(age))+' с назад'):'')+': '+esc(target+' · '+direction)+
+      (stale?' · '+(Number(r.period)!==Number(ev.period)?'оценка другой четверти':age>180?'ожидает пересчёта':'оценка на счёт '+(r.score||[]).join(':')):'')+': '+esc(target+' · '+direction)+
+      ' · '+esc(Math.max(0,Math.round(age)))+' с назад'+
       (finite(r.expected_total)?' · ориентир '+r.expected_total.toFixed(1)+' оч.':'')+' · не вероятность</span>';
   }
   function localReviewHtml(d){

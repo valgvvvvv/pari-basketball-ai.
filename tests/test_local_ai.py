@@ -158,3 +158,24 @@ class LocalAITests(unittest.TestCase):
             self.assertIn('source_age_seconds',sent)
             self.assertEqual(result['experience_cases_used'],1)
             self.assertNotIn('probability',result)
+
+    def test_numeric_schema_requires_a_number_when_core_context_is_ready(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai.httpx,'Client') as client:
+            response=client.return_value.__enter__.return_value.post.return_value
+            response.json.return_value={'message':{'content':json.dumps({'expected_total':None,'outlook':'unclear','summary':'Review','risks':[]})}}
+            with self.assertRaisesRegex(ValueError,'numeric_answer_missing'):ai.request(c)
+            sent=client.return_value.__enter__.return_value.post.call_args.kwargs['json']
+            self.assertEqual(sent['format']['properties']['expected_total'],{'type':'number'})
+        self.assertIn('null',ai.SCHEMA['properties']['expected_total']['type'])
+
+    def test_period_change_clears_previous_answer_and_cooldown(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.dict(os.environ,{'PARI_LOCAL_MODE':'1'}),patch.object(ai,'_INPUTS',{'one':{**c,'period':1}}),\
+             patch.object(ai,'_RESULTS',{'one':{'period':1}}),patch.object(ai,'_ATTEMPTS',{'one':time.time()}),\
+             patch.object(ai,'_FINGERPRINTS',{'one':'old'}):
+            ai.submit({'events':[self.event],'checked_at_utc':self.stamp},{'evaluations':self.rows})
+            self.assertNotIn('one',ai._RESULTS)
+            self.assertNotIn('one',ai._ATTEMPTS)
+            data={'events':[dict(self.event)]};ai.attach(data)
+            self.assertNotIn('local_ai_review',data['events'][0])

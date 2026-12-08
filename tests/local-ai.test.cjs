@@ -5,9 +5,9 @@ const ev={period:2,period_count:4,score:[30,35],local_ai_review:{period:2,score:
 assert.ok(cardSummary(ev).includes('ИИ: Q2 · ТМ 40.5'));
 assert.ok(cardSummary(ev).includes('ориентир 38.2'));
 assert.ok(!cardSummary(ev).includes('%'),'LLM badges must not invent probabilities');
-assert.ok(cardSummary({...ev,score:[31,35]}).includes('оценка по снимку'));
+assert.ok(cardSummary({...ev,score:[31,35]}).includes('оценка на счёт 30:35'));
 assert.ok(cardSummary({...ev,period:3}).includes('оценка другой четверти'));
-assert.ok(cardSummary({...ev,local_ai_review:{...ev.local_ai_review,source_time:Date.now()/1000-200}}).includes('оценка старше 3 минут'));
+assert.ok(cardSummary({...ev,local_ai_review:{...ev.local_ai_review,source_time:Date.now()/1000-200}}).includes('ожидает пересчёта'));
 assert.ok(cardSummary({local_ai_state:'pending'}).includes('ожидает анализа'));
 assert.ok(localReviewHtml({status:'pending',service:{model:'qwen3:4b',error:'timeout'}}).includes('Основной расчёт работает'));
 const html=localReviewHtml({model:'qwen3:4b',expected_total:42.1,outlook:'over',line:40.5,
