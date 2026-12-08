@@ -29,6 +29,25 @@ class LocalAITests(unittest.TestCase):
         self.event.pop('period_remaining_seconds')
         self.assertEqual(ai.make_context(self.event,self.rows,self.stamp)['remaining_seconds'],300)
 
+    def test_delayed_snapshot_is_usable_but_expired_or_future_is_not(self):
+        delayed=datetime.fromtimestamp(time.time()-120,timezone.utc).isoformat()
+        self.assertIsNotNone(ai.make_context(self.event,self.rows,delayed))
+        for seconds in (-181,10):
+            stamp=datetime.fromtimestamp(time.time()+seconds,timezone.utc).isoformat()
+            self.assertIsNone(ai.make_context(self.event,self.rows,stamp))
+
+    def test_delayed_cached_direction_is_labelled_and_not_confirmation(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        record={'status':'shadow','period':2,'score':self.event['score'],'source_time':time.time()-120,
+            'line':40.5,'outlook':'under','expected_total':39}
+        with patch.object(ai,'_INPUTS',{'one':c}),patch.object(ai,'_RESULTS',{'one':record}):
+            result=ai.for_signal({'event':'one','signal':{'period':2}})
+        self.assertEqual(result['outlook'],'under')
+        self.assertTrue(result['stale'])
+        self.assertGreaterEqual(result['age_seconds'],120)
+        with patch.object(ai,'_RESULTS',{'one':{**record,'period':1}}):
+            self.assertEqual(ai.for_signal({'event':'one','signal':{'period':2}})['status'],'pending')
+
     def test_no_market_does_not_block_score_time_forecast(self):
         self.event['period_scores']=[[20,18],[10,17]]
         c=ai.make_context(self.event,[],self.stamp)
@@ -116,6 +135,8 @@ class LocalAITests(unittest.TestCase):
 
     def test_request_includes_confirmed_feedback_without_changing_probability(self):
         c=ai.make_context(self.event,self.rows,self.stamp)
+        c['history']['teams']=[{'name':'A','participant_id':'a','games':[{'start_time':100,
+            'participants':[{'id':'a','points':{'1':20}},{'id':'b','points':{'1':18}}]}]}]
         feedback={'cases':[{'expected':45,'actual':43,'error':-2}],'mode':'bounded_outcome_feedback_not_weight_training'}
         with patch.object(ai.experience,'feedback',return_value=feedback),patch.object(ai.httpx,'Client') as client:
             response=client.return_value.__enter__.return_value.post.return_value
@@ -123,5 +144,9 @@ class LocalAITests(unittest.TestCase):
             result=ai.request(c)
             payload=client.return_value.__enter__.return_value.post.call_args.kwargs['json']
             self.assertEqual(json.loads(payload['messages'][1]['content'])['outcome_feedback'],feedback)
+            sent=json.loads(payload['messages'][1]['content'])
+            self.assertEqual(sent['history_period_scores'][0]['participant_id'],'a')
+            self.assertEqual(sent['history_period_scores'][0]['games'][0]['participants'][0]['id'],'a')
+            self.assertIn('source_age_seconds',sent)
             self.assertEqual(result['experience_cases_used'],1)
             self.assertNotIn('probability',result)
