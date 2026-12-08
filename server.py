@@ -5688,11 +5688,11 @@ def learning_agent_accuracy():
     return learning_service.agent_accuracy()
 
 
-LIVE_BACKGROUND_REFRESH_SECONDS = 30
+LIVE_BACKGROUND_REFRESH_SECONDS = 10
 
 
 async def _live_snapshot_collector_loop():
-    """Refresh PARI forecasts and Telegram notifications every 30 seconds without a browser session."""
+    """Refresh PARI forecasts and Telegram notifications every 10 seconds without a browser session."""
     while True:
         started = asyncio.get_running_loop().time()
         try:
@@ -5706,7 +5706,7 @@ async def _live_snapshot_collector_loop():
 
 
 async def start_live_snapshot_collector():
-    """Compatibility entry point; the five-second archive collector owns refreshes."""
+    """Start the lightweight LIVE collector independently of browser requests."""
     asyncio.create_task(_live_snapshot_collector_loop())
 
 
