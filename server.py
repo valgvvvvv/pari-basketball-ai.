@@ -236,7 +236,7 @@ def health():
 @app.get('/api/version')
 def build_version():
     commit=os.environ.get('RENDER_GIT_COMMIT','')
-    return {'version':app.version, 'release':'20261208-feedback-v32',
+    return {'version':app.version, 'release':'20261208-timer-v33',
             'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
             'delivery_version':server_signals.STATUS['delivery_version']}
 
@@ -2434,6 +2434,12 @@ def _pari_explicit_text_format(*rows):
 
 
 PARI_COMPETITION_FORMATS = {
+    "123294": {
+        "period_length_seconds":600,"period_count":4,"overtime_length_seconds":300,
+        "source":"FIBA Women's Asia Cup Division B qualifiers; official FIBA playing-time rules",
+        "rules_version":"FIBA Article 8.1 and 8.7; PARI competition identity checked 2026-12-08",
+        "source_url":"https://about.fiba.basketball/en/our-sport/official-basketball-rules",
+    },
     "15100": {
         "period_length_seconds":600,"period_count":4,"overtime_length_seconds":300,
         "source":"NCAA women varsity playing rules: four 10-minute quarters",

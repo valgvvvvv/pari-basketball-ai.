@@ -17,7 +17,7 @@
     const target=(Number(ev.period_count)===2?'Тайм ':'Q')+r.period;
     const direction=!finite(r.line)?'без линии':side?side+' '+r.line:'нет определённого направления';
     return '<span class="'+(stale?'live-match-meta forecast-pending':'research-signal')+' ai-card-direction">ИИ'+
-      (stale?' · устаревший снимок':'')+': '+esc(target+' · '+direction)+
+      (stale?' · '+(Number(r.period)!==Number(ev.period)?'оценка другой четверти':age>180?'оценка старше 3 минут':'оценка по снимку '+Math.max(0,Math.round(age))+' с назад'):'')+': '+esc(target+' · '+direction)+
       (finite(r.expected_total)?' · ориентир '+r.expected_total.toFixed(1)+' оч.':'')+' · не вероятность</span>';
   }
   function localReviewHtml(d){
@@ -28,7 +28,7 @@
     return '<div class="forecast-main"><b>'+esc(d.model)+' · исследовательский вывод</b>'+
       '<p><b>'+(finite(d.expected_total)?'Ориентир периода: '+d.expected_total.toFixed(1)+' оч.':'Числовой ориентир не определён')+'</b> · линия '+esc(d.line??'—')+' · '+esc(side)+'</p>'+
       '<p>'+esc(d.summary)+'</p>'+(d.risks?.length?'<ul>'+d.risks.map(r=>'<li>'+esc(r)+'</li>').join('')+'</ul>':'')+
-      '<p class="'+(d.stale?'warn':'muted')+'">'+(d.stale?'Устаревший снимок — не использовать как текущий вывод. ':'')+
+      '<p class="'+(d.stale?'warn':'muted')+'">'+(d.stale?(Number(d.age_seconds)>180?'Оценка старше 3 минут; ожидаем новый расчёт. ':'Оценка по предыдущему снимку; направление относится к указанным счёту, часам и линии. '):'')+
       'Снимок: период '+esc(d.period)+' · '+esc((d.score||[]).join(':'))+' · часы '+esc(d.clock)+
       ' · возраст '+esc(d.age_seconds)+' с · расчёт '+esc(d.duration_seconds)+' с.</p>'+
       '<p>Память исходов: '+Number(d.outcome_memory?.reviewed_periods||0)+' подтверждённых периодов. Учтено в этом расчёте похожих ситуаций: '+Number(d.experience_cases_used||0)+'. Это память ошибок, не переобучение весов.</p>'+

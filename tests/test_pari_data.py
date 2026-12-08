@@ -93,6 +93,40 @@ class DataContractTests(unittest.TestCase):
 
 
 class UpstreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unlisted_basketball_card_is_loaded_without_a_broadcast(self):
+        payload, _ = fixture()
+        paths=[]
+        def respond(request):
+            paths.append(request.url.path)
+            return httpx.Response(200,json={'items':[]} if request.url.path=='/sportscast/actrans' else payload,request=request)
+        with patch.dict(pari_data._METADATA,clear=True),patch.dict(pari_data._DETAILS,clear=True):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                _,received,_=await pari_data.enrich_payload(client,'https://line-vk01-w.pb06e2-resources.ru',copy.deepcopy(payload))
+        self.assertIn('/events/event',paths)
+        self.assertNotIn('/sportscast/events',paths)
+        self.assertIn('70112200',received)
+
+    async def test_asia_women_boundary_uses_verified_competition_format(self):
+        payload,_=fixture()
+        payload['events'][0]['sportId']=123294
+        payload['sports'][1].update(id=123294,name='Кубок Азии. Женщины. Дивизион Б. Отборочный турнир')
+        live=payload['liveEventInfos'][0]
+        live.update(timerSeconds=1200,scores=[[{'c1':'25','c2':'24'}],
+            [{'c1':'11','c2':'15','title':'четверть'},{'c1':'14','c2':'9','title':'четверть'},
+             {'c1':'0','c2':'0','title':'четверть'}]],subscores=[{'kindId':'100403','kindName':'3-я четверть','c1':'0','c2':'0'}])
+        real_client=httpx.AsyncClient
+        def factory(**kwargs):
+            return real_client(transport=httpx.MockTransport(lambda req:httpx.Response(200,
+                json={'items':[]} if req.url.path=='/sportscast/actrans' else payload,request=req)))
+        task=Mock();task.done.return_value=False
+        with patch.object(server.httpx,'AsyncClient',side_effect=factory),patch.object(server,'_LIVE_ENRICHMENT_TASK',task),\
+             patch.object(server,'emit_diagnostic'),patch.dict(pari_data._METADATA,clear=True),patch.dict(pari_data._DETAILS,clear=True):
+            result=await server._fetch_pari_live_events()
+        event=result['events'][0]
+        self.assertEqual((event['period_count'],event['period_length_seconds']),(4,600))
+        self.assertEqual(event['clock'],'10:00')
+        self.assertTrue(event['timer_semantics_verified'])
+
     async def test_fallback_server_is_used_after_failure(self):
         requests = []
         def respond(request):

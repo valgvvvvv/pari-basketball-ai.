@@ -92,7 +92,7 @@ class LocalAITests(unittest.TestCase):
         text=ai.telegram_line({'signal':{'period':2,'line':40.5,'direction':'ТМ'},
             'ai_at_send':{'status':'shadow','period':2,'line':40.5,'outlook':'under','expected_total':39,'stale':True}})
         self.assertNotIn('совпадает',text)
-        self.assertIn('устаревший',text)
+        self.assertIn('оценка по предыдущему снимку',text)
 
     def test_enqueue_does_not_run_inference_or_mutate_input(self):
         data={'events':[self.event],'checked_at_utc':self.stamp}

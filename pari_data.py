@@ -181,6 +181,13 @@ async def enrich_payload(client, host, payload, known_formats=None):
                                str(infos[str(e['id'])].get('caption', '')), re.I)]
     # Oldest first avoids starving matches outside the first page of the feed.
     roots.sort(key=lambda e: _DETAILS.get((host, str(e['id'])), {}).get('saved', 0))
+    # Event-card availability does not depend on a TV/sportscast listing.
+    # Only use explicit native basketball classification for unlisted roots.
+    basketball_ids = {str(r.get('eventId')) for r in payload.get('liveEventInfos', [])
+                      if str(r.get('scoreFunction') or '').casefold() == 'basketball'}
+    card_roots = [e for e in payload.get('events', []) if e.get('level') == 1 and e.get('place') == 'live'
+                  and (e in roots or str(e.get('id')) in basketball_ids)]
+    card_roots.sort(key=lambda e: _DETAILS.get((host, str(e['id'])), {}).get('saved', 0))
     received = {}
     # Independent pools: slow market cards must never occupy the Match Centre slots.
     centre_sem = asyncio.Semaphore(4)
@@ -249,7 +256,7 @@ async def enrich_payload(client, host, payload, known_formats=None):
     centre_batch = asyncio.wait_for(
         asyncio.gather(*(match_centre(e) for e in roots[:24])), timeout=4)
     card_batch = asyncio.wait_for(
-        asyncio.gather(*(card(e) for e in roots[:24])), timeout=3)
+        asyncio.gather(*(card(e) for e in card_roots[:24])), timeout=3)
     centre_result, card_result = await asyncio.gather(
         centre_batch, card_batch, return_exceptions=True)
     if isinstance(centre_result, asyncio.TimeoutError):

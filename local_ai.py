@@ -359,7 +359,7 @@ def telegram_line(payload, settled=False):
     text=f'{label}: {target} · {side} {line}'
     if _finite(center):text+=f' · ориентир {center:.1f} оч.'
     if r.get('stale'):
-        text+=' · устаревший снимок'
+        text+=' · оценка по предыдущему снимку'
         if _finite(r.get('age_seconds')):text+=f" ({r['age_seconds']:.0f} с на момент отправки)"
     if not r.get('stale') and r.get('line')==signal.get('line') and side in ('ТБ','ТМ'):
         text+=' · '+('совпадает' if side==signal.get('direction') else 'расходится')+' с основным'
