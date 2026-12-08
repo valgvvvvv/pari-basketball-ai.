@@ -2114,7 +2114,8 @@ async function refreshLiveMatches() {
           const calculated=window.PARIForecastCore.selectCalculatedDirections(evaluations);
           const preview=calculated[0];
           forecastHtml+='<span class="live-match-meta forecast-pending">'+(preview?
-            'Расчётное направление: '+escapeHtml((preview.target==='match'?'Матч без ОТ':livePeriodLabel(ev,preview.period))+' · '+preview.direction+' '+preview.line)+' · '+(preview.statisticsUsed?'есть проверка по статистике':'только счёт и время; недостаточно для сигнала'):
+            'Расчётное направление: '+escapeHtml((preview.target==='match'?'Матч без ОТ':livePeriodLabel(ev,preview.period))+' · '+preview.direction+' '+preview.line)+' · '+
+            (preview.statisticsUsed?'есть проверка по статистике':preview.ensemble?.components?.length>1?'объединены числовые модели; полная статистика владений не получена':'только счёт и время; недостаточно для сигнала'):
             ((calculationDataStatus(forecast,'match').requiredStatisticsReady||calculationDataStatus(quarterForecast,'period').requiredStatisticsReady)?'Расчёт готов; доступность линии указана в общей оценке выше':'Расчёт ожидает входные данные'))+
             ' · уверенный допуск: '+escapeHtml(first?.reasons?.[0]||'нет пригодной линии')+' · открыть разбор →</span>'+
             (preview?'<span class="live-match-meta">'+escapeHtml(confirmationSummary(preview))+'</span>':'');

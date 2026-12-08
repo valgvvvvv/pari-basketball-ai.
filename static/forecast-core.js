@@ -432,7 +432,7 @@
       possPerMinute:rate,teams,segmentSeconds,priorSeconds,calibrated:false,predictionIncludesOvertime:false,
       method:"recent-period shot volume × pooled beta shooting conversion",policy:"possession-shotmix-beta-v1"};
   }
-  const MODEL_VERSION="regulation-research-v9-distribution-pool-shadow";
+  const MODEL_VERSION="regulation-research-v10-learned-pool-shadow";
   const REASONS={context:"Не подтверждены дополнительные данные для уверенного допуска",regime:"Обнаружено изменение результативности; прежний темп нестабилен",data:"Не подтверждены свежесть, счёт или таймер",window:"Вне окна отбора",preliminary:"Предварительный расчёт",
     probabilities:"Некорректное распределение",rules:"Правила рынка не подтверждены",overtime:"Прогноз основного времени несовместим с рынком с ОТ",
     prices:"Не подтверждены обе цены ТБ/ТМ",suspended:"Рынок приостановлен PARI",quote:"Линия устарела или время котировки неизвестно",
@@ -514,7 +514,7 @@
           pOver:x.pOver,pUnder:x.pUnder,pPush:x.pPush||0,push:x.pPush||0,robustness:x.robustness||null,
           status:critical?"shadow":"research",priority:false,calibrated:false,modelVersion:MODEL_VERSION,
           confidenceProbability:null,confidenceStatus:'not_independently_validated',
-          dataProfile:statisticsUsed?'boxscore_checked':'score_time_model',
+          dataProfile:statisticsUsed?'boxscore_checked':f.ensemble?.components?.length>1?'forecast_pool_limited_boxscore':'score_time_model',
           statisticsUsed,analysisConfirmed,confirmations,ensemble:f.ensemble||null,
           evidence:{scoreTime:!badData,statisticsAvailable:statisticsReady===true,
             statisticsUsed,missingStatistics:statisticsMissing,
