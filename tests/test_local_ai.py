@@ -78,6 +78,14 @@ class LocalAITests(unittest.TestCase):
         self.assertEqual(answer['outlook'],'unclear')
         self.assertIn(ai.RISK_LABELS['insufficient_context'],answer['risks'])
 
+    def test_completed_periods_supply_explicit_scoring_context_without_a_market(self):
+        e={**self.event,'period':3,'period_remaining_seconds':600,'clock':'10:00','score':[25,24],
+            'period_scores':[[11,15],[14,9],[0,0]]}
+        c=ai.make_context(e,[],self.stamp)
+        self.assertEqual(c['completed_period_reference'],{'periods':2,'mean_total':24.5})
+        answer=ai.validate({'expected_total':25,'outlook':'unclear','summary':'Review','risks':['missing_shots']},c)
+        self.assertEqual(answer['expected_total'],25)
+
     def test_early_hot_and_cold_starts_require_an_independent_anchor(self):
         c=ai.make_context(self.event,self.rows,self.stamp)
         c.update(remaining_seconds=540,current_period_points=0,base={},learned={},historical_variant={})

@@ -48,7 +48,8 @@ Compare base/learned/history forecasts, scoring trajectory and verified availabl
 Use the available evidence together, explicitly noting missing history/statistics. source_age_seconds describes delayed input: your estimate belongs to that frozen score and clock, not the current live state. Participant IDs identify the teams in historical games.
 Give a research expected_total for this period (or null if impossible), not the bookmaker line by default. No probabilities or guarantees.
 expected_total means FINAL period points: current_period_points PLUS points expected during remaining_seconds. Never return only current points or only remaining points.
-Do not extrapolate a hot/cold first minute linearly. During the first 3 minutes, without a usable base, learned or historical period forecast, return null and insufficient_context. A scoreless stretch alone does not imply an imminent basket.
+Do not extrapolate a hot/cold first minute linearly. During the first 3 minutes, without a usable base, learned, historical or completed_period_reference forecast, return null and insufficient_context. A scoreless stretch alone does not imply an imminent basket.
+completed_period_reference is a descriptive mean of verified completed periods in THIS game. When available, it supports a cautious numeric period estimate even if shots/fouls are missing; discuss that uncertainty rather than claiming no scoring context exists. It is not a calibrated probability.
 Missing shooting stats or a bookmaker line does NOT prevent a cautious score/time estimate. Use outcome_feedback to notice past numeric errors, never as an automatic correction or causal proof.
 Return JSON only: expected_total number|null, outlook over|under|unclear, summary in Russian <=100 characters, risks max 2 codes from schema. Do not repeat names, score or clock. Do not claim weak defense, fatigue or injuries without evidence.'''
 
@@ -115,6 +116,8 @@ def make_context(event, evaluations, checked_at, diagnostics=None):
         'period_scores':periods,
         'period_length_seconds':length,'remaining_seconds':timer,'clock':event.get('clock')or f'{int(timer)//60:02}:{int(timer)%60:02}','score':score,
         'current_period_points':current,'line':signal.get('line'),
+        'completed_period_reference':{'periods':len(previous),'mean_total':sum(sum(q) for q in previous)/len(previous)}
+            if previous and len(previous)==period-1 and all(pair_ok(q) for q in previous) else None,
         'market_confirmed':signal.get('marketReady') is True,
         'base':{'center':prediction.get('center'),'interval80':prediction.get('interval80'),
                 'pOver':signal.get('pOver'),'pUnder':signal.get('pUnder'),'calibrated':False},
@@ -148,6 +151,7 @@ def validate(value, context):
     # future scoring. Do not silently substitute another model's numeric value.
     risks=list(value['risks'])
     anchors=[(context.get('base')or{}).get('center')]
+    anchors.append((context.get('completed_period_reference')or{}).get('mean_total'))
     learned=context.get('learned')or{}
     if learned.get('status')=='ready':anchors.append(learned.get('center'))
     historical=context.get('historical_variant')or{}
