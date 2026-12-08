@@ -22,7 +22,9 @@ class ExperienceTests(unittest.TestCase):
             'league':'league','teams':['A','B'],'start_time':123,'source_time':self.now-10,'line':44.5,
             'base':{'center':40},'missing':['field_goals_attempted']}
         self.answer={'expected_total':45,'generated_at':self.now-5,'outlook':'over','model':'qwen3:4b'}
-        self.checked=datetime.fromtimestamp(self.now,timezone.utc).isoformat()
+        # Feed timestamps precede observation; avoid sub-microsecond rounding
+        # making a synthetic snapshot appear to be from the future.
+        self.checked=datetime.fromtimestamp(self.now-.01,timezone.utc).isoformat()
         self.event={'id':'one','team1':'A','team2':'B','period':3,'period_count':4,
             'period_scores':[[20,20],[21,22],[2,3]],'score':[43,45]}
 

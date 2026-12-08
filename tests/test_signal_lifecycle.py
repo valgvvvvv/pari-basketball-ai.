@@ -239,6 +239,20 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError): life.import_state(wrong)
         self.assertEqual(life.rows()[0]['payload']['original_text'], 'Исходный прогноз ТМ 44.5')
 
+    def test_older_checkpoint_does_not_conflict_with_late_ai_annotation(self):
+        self.save()
+        checkpoint = life.export_state()
+        row = life.rows()[0]
+        payload = dict(row['payload'], ai_followup={'expected_total':42,'status':'shadow'})
+        db = life.connect()
+        with db:
+            db.execute('UPDATE messages SET payload=? WHERE id=?', (life.pack(payload),row['id']))
+        db.close()
+        life.import_state(checkpoint)
+        self.assertEqual(life.rows()[0]['payload']['ai_followup'],payload['ai_followup'])
+        checkpoint['rows'][0]['payload']['signal']['line']=99
+        with self.assertRaises(ValueError):life.import_state(checkpoint)
+
     def test_finished_protocol_keeps_overtime_out_of_regulation_prediction(self):
         r = self.save(card(target='match', line=170.5))
         primary = event(); primary.update(period_count=4, period_scores=[[20, 20]]*4, score=[80, 80])

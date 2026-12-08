@@ -554,7 +554,15 @@ def import_state(state):
                 # Immutable ID collisions must never overwrite the original text.
                 old = db.execute('SELECT payload FROM messages WHERE id=?', (identity,)).fetchone()
                 if old and old[0] != packed:
-                    raise ValueError('Conflicting original decision')
+                    # A late AI annotation can arrive after checkpoint export.
+                    # Keep the local annotation; all original receipt fields
+                    # remain immutable and still cause a hard collision error.
+                    existing = json.loads(old[0])
+                    incoming = dict(payload)
+                    existing.pop('ai_followup', None)
+                    incoming.pop('ai_followup', None)
+                    if existing != incoming:
+                        raise ValueError('Conflicting original decision')
                 if not old:
                     db.execute('INSERT INTO messages VALUES (?,?,?,?,NULL,NULL)',
                                (identity, message_id, sent_at, packed))
