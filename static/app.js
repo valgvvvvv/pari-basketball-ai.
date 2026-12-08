@@ -1296,11 +1296,20 @@ function forecastSensitivity(ev,forecast,quarter){
   return {quarter:qRows,match:mRows};
 }
 function calculationDataStatus(forecast,target){
-  const possession=target==='match'?forecast?.estimate?.possession_model:forecast?.possession_model;
+  // A match-level possession diagnostic is not used by the quarter posterior.
+  const possession=target==='match'?forecast?.estimate?.possession_model:null;
   const ready=forecast?.ready===true&&forecast?.kind!=='market_reference';
   return {model:possession?.applied?'possession_shotmix':target==='match'?'score_clock':'gamma_poisson',
     requiredStatisticsReady:ready,
     requiredStatisticsMissing:ready?[]:[forecast?.reason||'нет пригодного расчёта']};
+}
+function confirmationSummary(signal){
+  const c=signal?.confirmations||{};
+  const describe=(label,x)=>label+': '+(!x?.available?'нет данных':Number.isFinite(x.projection)?
+    x.projection.toFixed(1)+' оч. · '+(x.agrees?'совпадает':'расходится'):'получено');
+  return describe('Владения и броски',c.possessions)+' · '+describe('История команд',c.history)+
+    ' · сценарии: '+(c.scenarios?.available?(c.scenarios.stable?'устойчивы':'расходятся'):'не проверены')+
+    ' · фолы: '+(signal?.statisticsReady?'получены; бонус отдельно не подтверждён':'нет полного подтверждения');
 }
 function signalEvaluations(ev,forecast,quarterForecast){
   const at=Date.parse(ev?.feed_checked_at_utc||"");
@@ -1329,7 +1338,9 @@ function signalEvaluations(ev,forecast,quarterForecast){
     timerVerified:ev?.timer_semantics_verified===true,
     clockValid:ev?.clock_integrity?.valid!==false&&!!findLiveClock(ev),
     scoreValid:validateScoreTimeline(ev,findLiveScore(ev),findLivePeriod(ev)).valid,
-    [periodTarget]:{...calculationDataStatus(quarterForecast,periodTarget),statisticsReady:required.every(k=>periodMetrics.has(k))&&!(ev.statistics_quality?.conflicts||[]).length,
+    [periodTarget]:{...calculationDataStatus(quarterForecast,periodTarget),confirmationProjection:quarterForecast.possession_projection,
+      historicalProjection:quarterForecast.history_model?.ready?quarterForecast.history_model.projection:null,
+      statisticsReady:required.every(k=>periodMetrics.has(k))&&!(ev.statistics_quality?.conflicts||[]).length,
       statisticsMissing:required.filter(k=>!periodMetrics.has(k)),ready:quarterForecast.ready,current:quarterForecast.current,preliminary:quarterForecast.preliminary,probabilities:withMarkets(sensitivity.quarter,periodTarget)},
     match:{...calculationDataStatus(forecast,'match'),ready:forecast.ready&&forecast.kind==="live_tempo",current:forecast.estimate?.current,preliminary:forecast.estimate?.preliminary,
       probabilities:withMarkets(sensitivity.match,"match")}
@@ -1775,7 +1786,12 @@ function automaticQuarterForecast(ev,matchForecast=null) {
   elapsedMinutes=elapsed/60;
   // Whole-game possession and shooting rates are not silently substituted for period-level evidence.
   const possessionModel=matchForecast?.ready&&matchForecast.estimate?.possession_model?.applied?matchForecast.estimate.possession_model:null;
-  const possessionQuarterProjection=null;
+  // The engine estimates the CURRENT period's possession rate from disjoint
+  // period boxscores. Reuse that rate on this quarter's remaining horizon,
+  // rather than dividing a whole-game total by four.
+  const possessionQuarterProjection=possessionModel?.future?.ready&&
+    Number.isFinite(possessionModel.future.possPerMinute)&&Number.isFinite(possessionModel.future.pointsPerPossession)
+    ?current+possessionModel.future.possPerMinute*((length-elapsed)/60)*possessionModel.future.pointsPerPossession:null;
   const shootingContext=liveShootingContext(ev,{elapsed_seconds:1});
   const quarterStatsAdjustment=1;
   const quarterDynamics=liveTempoDynamics(ev,{current:observed},period,clock,"quarter");
@@ -2062,9 +2078,10 @@ async function refreshLiveMatches() {
           const calculated=window.PARIForecastCore.selectCalculatedDirections(evaluations);
           const preview=calculated[0];
           forecastHtml+='<span class="live-match-meta forecast-pending">'+(preview?
-            'Расчётное направление: '+escapeHtml((preview.target==='match'?'Матч без ОТ':livePeriodLabel(ev,preview.period))+' · '+preview.direction+' '+preview.line)+' · оценка модели '+(preview.probability*100).toFixed(1)+'% · не калибрована':
+            'Расчётное направление: '+escapeHtml((preview.target==='match'?'Матч без ОТ':livePeriodLabel(ev,preview.period))+' · '+preview.direction+' '+preview.line)+' · '+(preview.statisticsUsed?'есть проверка по статистике':'только счёт и время; недостаточно для сигнала'):
             ((calculationDataStatus(forecast,'match').requiredStatisticsReady||calculationDataStatus(quarterForecast,'period').requiredStatisticsReady)?'Расчёт готов; нет подходящей линии для отображения направления':'Расчёт ожидает входные данные'))+
-            ' · уверенный допуск: '+escapeHtml(first?.reasons?.[0]||'нет пригодной линии')+' · открыть разбор →</span>';
+            ' · уверенный допуск: '+escapeHtml(first?.reasons?.[0]||'нет пригодной линии')+' · открыть разбор →</span>'+
+            (preview?'<span class="live-match-meta">'+escapeHtml(confirmationSummary(preview))+'</span>':'');
           // Re-evaluate locally too: an older server response must not bypass current quality gates.
           const signals=evaluations.filter(x=>x.priority===true);
           const signalTag=signals.map(s=>'<span class="priority-signal">★ '+escapeHtml(priorityLabel(s))+'</span>').join("");
@@ -2073,7 +2090,7 @@ async function refreshLiveMatches() {
           const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
           const aiTag=window.PARILearning?.cardSummary?window.PARILearning.cardSummary(ev):'';
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
-            (preview?'<span class="research-signal">'+escapeHtml(preview.direction+' '+preview.line)+' · '+(preview.probability*100).toFixed(1)+'% · оценка модели</span>':'')+aiTag+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
+            (preview?'<span class="research-signal">'+escapeHtml(preview.direction+' '+preview.line)+' · модель '+(preview.probability*100).toFixed(1)+'% · '+(preview.analysisConfirmed?'проверки согласованы; не калибровано':'направление не подтверждено')+'</span>':'')+aiTag+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
   
         } catch (renderError) {
           // A failed forecast/AI submodel must not hide source facts from the card.

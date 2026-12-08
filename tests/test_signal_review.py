@@ -12,7 +12,7 @@ def card():
     return dict(event='a',teams='A - B',forecast_id='f',expires=(time.time()+90)*1000,
         origin=dict(period_count=4,period_length_seconds=600),
         signal=dict(target='quarter',period=2,line=40.5,direction='ТМ',probability=.85,watchlist=True,
-            elapsedSeconds=300,periodLengthSeconds=600,marketReady=True,calibrated=True,independentValidation=True,
+            elapsedSeconds=300,periodLengthSeconds=600,marketReady=True,statisticsReady=True,statisticsUsed=True,analysisConfirmed=True,calibrated=True,independentValidation=True,
             reasonCodes=[],robustness=dict(available=True,directionStable=True,probabilityMin=.75)))
 
 

@@ -132,6 +132,7 @@ def make_context(event, evaluations, checked_at, diagnostics=None):
         'completed_period_reference':{'periods':len(previous),'mean_total':sum(sum(q) for q in previous)/len(previous)}
             if previous and len(previous)==period-1 and all(pair_ok(q) for q in previous) else None,
         'market_confirmed':signal.get('marketReady') is True,
+        'confirmations':prediction.get('confirmations'),
         'base':{'center':prediction.get('center'),'interval80':prediction.get('interval80'),
                 'pOver':signal.get('pOver'),'pUnder':signal.get('pUnder'),'calibrated':False},
         'learned':{k:(event.get('learning',{}).get('period')or{}).get(k) for k in ('status','center','interval80','model_scope','reason')},
@@ -146,7 +147,7 @@ def make_context(event, evaluations, checked_at, diagnostics=None):
             for r in ((event.get('external_statistics')or[])+(event.get('period_statistics')or[]))[:65]
             if r.get('eligible_for_calculation') is True],
         'missing':signal.get('statisticsMissing')or[],
-        'recent_snapshots':[{k:r.get(k) for k in ('period','clock','score','period_scores','captured_at_utc')} for r in recent[-10:]],
+        'recent_snapshots':[{k:r.get(k) for k in ('period','clock','score','period_scores','captured_at','captured_at_utc')} for r in recent[-10:]],
         'agents':{k:(event.get('agent_council',{}).get('period')or{}).get(k) for k in ('votes','decision_label')},
         'reason_codes':signal.get('reasonCodes')or[]}
 
@@ -221,7 +222,9 @@ def request(context):
     compact['source_age_seconds']=round(max(0,time.time()-context['source_time']),1)
     compact['numeric_required']=numeric_context_ready(context)
     compact['statistics']=[[r.get(k) for k in ('metric_key','home','away','period')] for r in context['statistics']]
-    compact['recent_snapshots']=[[r.get(k) for k in ('period','clock','score','period_scores')] for r in context['recent_snapshots']]
+    compact['recent_snapshots']=[{'period':r.get('period'),'clock':r.get('clock'),'score':r.get('score'),
+        'period_scores':r.get('period_scores'),'captured_at':r.get('captured_at')or r.get('captured_at_utc')}
+        for r in context['recent_snapshots']]
     compact['agents']=context['agents'].get('votes')
     compact['outcome_feedback']=experience.feedback(context)
     schema=copy.deepcopy(SCHEMA)
@@ -243,7 +246,8 @@ def request(context):
 
 
 def signature(context):
-    values={k:context.get(k) for k in ('period','score','current_period_points','line','learned','historical_variant')}
+    values={k:context.get(k) for k in ('period','score','current_period_points','line','base','learned','historical_variant',
+        'history','completed_period_reference','confirmations')}
     values['statistics']=[[r.get(k) for k in ('metric_key','home','away','period')] for r in context.get('statistics',[])]
     values['clock_bucket']=int(context['remaining_seconds']//15)
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()

@@ -9,6 +9,22 @@ const input={nowMs:at,ageSeconds:0,period:4,elapsedSeconds:120,periodLengthSecon
 const decision=(patch={})=>core.evaluateSignals({...input,match:{...input.match,probabilities:[{...row,market:{...market,...patch}}]}})[0];
 assert.equal(decision().status,'research');
 assert.equal(decision().priority,false);
+assert.equal(decision().confidenceProbability,null,'uncalibrated probability is not confidence');
+assert.equal(decision().statisticsUsed,false,'available boxscore is not proof of numeric use');
+assert.equal(decision().evidence.statisticsAvailable,true);
+const possessionDecision=core.evaluateSignals({...input,match:{...input.match,model:'possession_shotmix'}})[0];
+assert.equal(possessionDecision.statisticsUsed,true);
+assert.equal(possessionDecision.confidenceProbability,null,'possessions alone do not calibrate probability');
+const confirmedInput={...input,period:3,elapsedSeconds:360,match:null,quarter:{ready:true,current:20,model:'gamma_poisson',
+  confirmationProjection:170,historicalProjection:168,probabilities:[{...row,robustness:{available:true,directionStable:true}}]}};
+const checked=core.evaluateSignals(confirmedInput)[0];
+assert.equal(checked.analysisConfirmed,true);
+assert.equal(checked.probability,.75,'agreement does not invent a probability uplift');
+assert.equal(checked.confirmations.independent,false,'shared inputs are not independent models');
+const contradicted=core.evaluateSignals({...confirmedInput,quarter:{...confirmedInput.quarter,confirmationProjection:150}})[0];
+assert.equal(contradicted.analysisConfirmed,false);
+assert.equal(contradicted.confirmations.possessions.agrees,false);
+assert.equal(core.evaluateSignals({...confirmedInput,statisticsReady:false})[0].analysisConfirmed,false);
 assert.deepEqual(decision().reasonCodes,['calibration','validation']);
 assert.ok(Math.abs(decision().comparison.modelExpectedReturn-.35)<1e-12);
 assert.ok(Math.abs(decision().comparison.noVigOver+decision().comparison.noVigUnder-1)<1e-12);

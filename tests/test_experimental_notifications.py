@@ -21,7 +21,7 @@ def card(event="1"):
             "expires":time.time()*1000+60000,
             "origin":{"period_count":4,"period_length_seconds":600},"signal":{"target":"quarter","period":3,"elapsedSeconds":360,"periodLengthSeconds":600,"line":44.5,"direction":"ТМ",
                       "probability":.72,"rankingProbability":.68,"marketReady":True,"watchlist":True,
-                      "priority":False,"calibrated":True,"independentValidation":True,"reasonCodes":[],
+                      "priority":False,"statisticsReady":True,"statisticsUsed":True,"analysisConfirmed":True,"calibrated":True,"independentValidation":True,"reasonCodes":[],
                       "robustness":{"available":True,"directionStable":True,"probabilityMin":.68}}}
 
 
@@ -107,11 +107,9 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
                                   reasonCodes=["context", "calibration", "validation"])
         fallback["calculation_only"] = True
         selected = signals.notification_cards({"researchCandidates":[robust],"calculationCandidates":[fallback]})
-        self.assertEqual([x["event"] for x in selected], ["A", "B"])
-        self.assertTrue(selected[1]["calculation_only"])
-        self.assertIn("предварительный ориентир", signals.message_for(selected[1]).lower())
+        self.assertEqual([x["event"] for x in selected], ["A"])
         self.assertEqual(signals.STATUS["selection_diagnostics"]["confirmed_selected"], 1)
-        self.assertEqual(signals.STATUS["selection_diagnostics"]["preliminary_selected"], 1)
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["preliminary_selected"], 0)
         self.assertEqual(signals.STATUS["selection_diagnostics"]["policy"],
                          "quarter_4_to_8_minutes_only")
 
@@ -137,10 +135,8 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         for row in selected:
             row["origin"]={"period_count":4,"period_length_seconds":600}
         fallback=signals.notification_cards({"researchCandidates":[],"calculationCandidates":selected})
-        self.assertEqual(len(fallback), 2)
-        self.assertTrue(all(row["calculation_only"] for row in fallback))
-        self.assertTrue(all("предварительный ориентир" in signals.message_for(row).lower() for row in fallback))
-        self.assertEqual(signals.STATUS["selection_diagnostics"]["preliminary_selected"], 2)
+        self.assertEqual(fallback, [])
+        self.assertEqual(signals.STATUS["selection_diagnostics"]["preliminary_selected"], 0)
 
     async def test_delivery_waits_for_checkpoint_restore_after_restart(self):
         row=card()
@@ -173,7 +169,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(call.args and call.args[0]=="SIGNAL_BOT_DELIVERY"
                                  for call in emit.call_args_list))
 
-    async def test_process_queues_calculation_candidate_as_preliminary(self):
+    async def test_process_keeps_calculation_on_site_without_sending_it(self):
         row={"event_id":"1","captured_at_utc":"2026-11-30T07:00:00+00:00",
              "source_event_snapshot":{"id":"1","team1":"Team A","team2":"Team B","period_count":4},
              "prediction":{"score":[50,48],"clock":"04:00"},
@@ -190,11 +186,15 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules,{"server_detector":detector,"forecast_journal":journal}),patch.object(signals,"deliver",AsyncMock()) as deliver:
             await signals.process(data,{})
         queued=list(signals.PENDING.values())
-        self.assertEqual(len(queued),1)
-        self.assertTrue(queued[0]["calculation_only"])
-        self.assertIn("предварительный ориентир", signals.message_for(queued[0]).lower())
+        self.assertEqual(queued,[])
         journal.record.assert_called_once()
         deliver.assert_not_awaited()
+
+    def test_available_but_unused_statistics_do_not_qualify_for_delivery(self):
+        for field in ('statisticsReady','statisticsUsed'):
+            row=card();row['signal'][field]=False
+            self.assertEqual(signals.notification_cards({'researchCandidates':[row]}),[])
+            self.assertEqual(signals.STATUS['selection_diagnostics']['incomplete_statistics_rejected'],1)
 
     async def test_delivery_deduplicates_but_retries_failures(self):
         await signals.deliver([])  # First-run baseline remains intact.

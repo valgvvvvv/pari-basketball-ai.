@@ -189,43 +189,30 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
-    """Return strict verified signals plus clearly labeled preliminary quarter observations."""
+    """Deliver checked signals only; score/time previews remain on the site."""
     if not experimental_enabled() or os.environ.get('SIGNAL_CONFIRMED_ONLY') == '1':
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
-    candidates = list(result.get('cards', [])) + list(result.get('researchCandidates', []))
+    raw_candidates = list(result.get('cards', [])) + list(result.get('researchCandidates', []))
+    candidates = [card for card in raw_candidates if (card.get('signal')or{}).get('statisticsReady') is True
+                  and (card.get('signal')or{}).get('statisticsUsed') is True
+                  and (card.get('signal')or{}).get('analysisConfirmed') is True]
+    incomplete = len(raw_candidates)-len(candidates)
     confirmed = experimental_cards({'researchCandidates': candidates})
-    # A strict signal always wins over a preliminary observation for the same
-    # event/quarter. Preliminary calculations are never promoted to confidence.
-    confirmed_keys = {
-        (str(card.get('event')), card.get('signal', {}).get('target'),
-         card.get('signal', {}).get('period'))
-        for card in confirmed
-    }
-    preliminary = []
-    if os.environ.get('SIGNAL_CONFIRMED_ONLY') != '1':
-        raw_calculations = result.get('calculationCandidates') or calculation_direction_cards(result)
-        for card in raw_calculations:
-            signal = card.get('signal') or {}
-            identity = (str(card.get('event')), signal.get('target'), signal.get('period'))
-            if identity in confirmed_keys:
-                continue
-            # Only quarter observations in the same verified 4-8 minute window.
-            if signal.get('target') != 'quarter' or not notification_policy_allows(card):
-                continue
-            preliminary.append({**card, 'experimental': True, 'calculation_only': True})
     STATUS['selection_diagnostics'] = {
         **STATUS.get('selection_diagnostics', {}),
-        'mode': 'two_tier' if confirmed or preliminary else 'no_eligible_quarter_signal',
+        'mode': 'validated_only' if confirmed else 'no_eligible_quarter_signal',
         'site_priority_seen': len(result.get('cards', [])),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
         'confirmed_selected': len(confirmed),
-        'preliminary_selected': len(preliminary),
-        'selected': len(confirmed) + len(preliminary),
+        'preliminary_selected': 0,
+        'selected': len(confirmed),
+        'incomplete_statistics_rejected':incomplete,
+        'preliminary_delivery_enabled':False,
         'policy': 'quarter_4_to_8_minutes_only',
     }
-    return confirmed + preliminary
+    return confirmed
 
 def message_for(card):
     ai_note=local_ai.telegram_line(card)

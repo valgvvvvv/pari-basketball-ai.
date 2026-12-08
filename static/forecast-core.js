@@ -420,12 +420,34 @@
         // Current model has no independently fitted calibrator. A feed-supplied flag cannot promote it.
         reasons.push("calibration","validation");
         const probability=Math.max(x.pOver,x.pUnder);
+        const direction=x.pOver>=x.pUnder?'ТБ':'ТМ';
+        const bias=value=>Number.isFinite(value)?value>x.line?'ТБ':value<x.line?'ТМ':'нет направления':null;
+        const possessionDirection=bias(f.confirmationProjection);
+        const historyDirection=bias(f.historicalProjection);
+        const statisticsUsed=statisticsReady===true&&(f.model==='possession_shotmix'||possessionDirection!==null);
+        const confirmations={possessions:{available:possessionDirection!==null,projection:f.confirmationProjection??null,direction:possessionDirection,
+            agrees:possessionDirection!==null?possessionDirection===direction:null},
+          history:{available:historyDirection!==null,projection:f.historicalProjection??null,direction:historyDirection,
+            agrees:historyDirection!==null?historyDirection===direction:null},
+          scenarios:{available:x.robustness?.available===true,stable:x.robustness?.directionStable===true},
+          scoringRegime:{available:input.regime?.available===true,unstable:input.regime?.candidate===true},
+          independent:false};
+        const analysisConfirmed=statisticsUsed&&possessionDirection===direction&&statisticsReady===true&&
+          x.robustness?.available===true&&x.robustness?.directionStable===true&&
+          (historyDirection===null||historyDirection===direction)&&input.regime?.candidate!==true;
         if(probability<.65)reasons.push("threshold");
         if(comparison&&comparison.modelExpectedReturn<=0)reasons.push("edge");
         const critical=reasons.some(r=>!["calibration","validation","threshold","edge"].includes(r));
         result.push({target,period,elapsedSeconds:input.elapsedSeconds,periodLengthSeconds:input.periodLengthSeconds,line:Number(x.line),direction:x.pOver>=x.pUnder?"ТБ":"ТМ",probability,
           pOver:x.pOver,pUnder:x.pUnder,pPush:x.pPush||0,push:x.pPush||0,robustness:x.robustness||null,
           status:critical?"shadow":"research",priority:false,calibrated:false,modelVersion:MODEL_VERSION,
+          confidenceProbability:null,confidenceStatus:'not_independently_validated',
+          dataProfile:statisticsUsed?'boxscore_checked':'score_time_model',
+          statisticsUsed,analysisConfirmed,confirmations,
+          evidence:{scoreTime:!badData,statisticsAvailable:statisticsReady===true,
+            statisticsUsed,missingStatistics:statisticsMissing,
+            scenarios:x.robustness?.available===true&&x.robustness?.directionStable===true,
+            calibration:false,independentValidation:false},
           calculationAvailable:!badData&&modelInputsReady,calculationModel:f.model||'score_clock',
           calculationMissing:f.requiredStatisticsMissing||[],
           predictionIncludesOvertime:false,regime:input.regime||null,statisticsReady:statisticsReady===true,statisticsMissing,market,comparison,reasonCodes:reasons,reasons:reasons.map(r=>REASONS[r])});
@@ -479,7 +501,7 @@
     const selected=[];
     for(const target of ['quarter','half','match']){
       const rows=(evaluations||[]).filter(x=>x.target===target&&x.calculationAvailable===true&&
-        Number.isFinite(x.probability)&&!x.reasonCodes.some(r=>['data','probabilities','suspended'].includes(r)))
+        Number.isFinite(x.probability)&&!x.reasonCodes.some(r=>['data','probabilities','suspended','rules','overtime','prices','quote','preliminary'].includes(r)))
         .sort((a,b)=>a.line-b.line);
       if(rows.length)selected.push({...rows[Math.floor((rows.length-1)/2)],role:'model_calculation',priority:false,calibrated:false});
     }

@@ -26,6 +26,14 @@ const event={id:'fixture',period:2,period_count:4,period_length_seconds:600,scor
 ctx.event=event;
 const adapted=vm.runInContext('possessionModelContext(event,{elapsed_seconds:1080,projection:180},2,"02:00")',ctx);
 assert.equal(adapted.applied,true,'combined PPP above 2.25 is valid when individual efficiencies are valid');assert.ok(Math.abs(adapted.projectionExact-f.projection)<1e-9);
+ctx.adapted=adapted;
+const checkedQuarter=vm.runInContext('automaticQuarterForecast(event,{ready:true,estimate:{possession_model:adapted}})',ctx);
+assert.equal(checkedQuarter.ready,true);
+assert.ok(Math.abs(checkedQuarter.possession_projection-(38+f.possPerMinute*2*f.pointsPerPossession))<1e-9,
+ 'quarter check must use 2 minutes remaining and exclude 42 completed-period points');
+ctx.checkedQuarter=checkedQuarter;
+assert.equal(vm.runInContext('calculationDataStatus(checkedQuarter,"quarter").model',ctx),'gamma_poisson',
+ 'possession confirmation must not mislabel the primary probability model');
 ctx.event={...event,period_statistics:[]};const missing=vm.runInContext('possessionModelContext(event,{elapsed_seconds:1080,projection:180},2,"02:00")',ctx);assert.equal(missing.applied,false);assert.equal(missing.available,true);assert.ok(missing.linearBaseline>80);
 console.log('possession remainder: arithmetic oracle, non-cancellation, per-team bounds, 2x20, invalid input, full adapter OK');
 
