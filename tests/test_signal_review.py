@@ -67,6 +67,18 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(queued['entry_state']['score'],[10,10])
             self.assertNotIn('delivery_review',c,'do not rewrite the frozen detector decision')
 
+    def test_opted_in_observation_reports_challenger_disagreement(self):
+        c=card();c['signal'].update(calibrated=False,independentValidation=False,reasonCodes=['context','calibration','validation'])
+        data={'checked_at_utc':'2026-12-08T10:00:00Z','events':[{'id':'a','score':[10,10],
+            'learning':{'period':self.prediction(48)}}]}
+        with patch.dict(os.environ,{'SIGNAL_EXPERIMENTAL_ENABLED':'1','SIGNAL_SITE_CALCULATIONS_ENABLED':'1','SIGNAL_CONFIRMED_ONLY':'0'}),\
+             patch.object(signals,'PENDING',{}),patch.object(signals,'RETRY_AT',{}):
+            signals.queue_notifications(data,{'cards':[],'researchCandidates':[],'calculationCandidates':[c]})
+            queued=next(iter(signals.PENDING.values()))
+            self.assertTrue(queued['calculation_only'])
+            self.assertTrue(queued['delivery_review']['challenger_disagrees'])
+            self.assertIn('Обучаемая модель расходится',signals.message_for(queued))
+
     def test_first_market_not_each_line_is_accuracy_unit(self):
         a=receipt(); update=receipt('update',2,line=46.5)
         summary=review.summarize([update,a])

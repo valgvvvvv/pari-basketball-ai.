@@ -120,6 +120,23 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         row=card(); row["signal"]["robustness"]["directionStable"]=False
         self.assertEqual(signals.experimental_cards({"researchCandidates":[row]}),[])
 
+    def test_opt_in_observations_keep_market_and_time_guards(self):
+        row=card('observation')
+        row['signal'].update(calibrated=False,independentValidation=False,statisticsReady=False,
+            statisticsUsed=False,analysisConfirmed=False,calculationAvailable=True,
+            reasonCodes=['context','calibration','validation'])
+        with patch.dict(os.environ,{'SIGNAL_SITE_CALCULATIONS_ENABLED':'1'}):
+            selected=signals.notification_cards({'calculationCandidates':[row]})
+            self.assertEqual(len(selected),1)
+            self.assertTrue(selected[0]['calculation_only'])
+            self.assertIn('Вероятность не калибрована',signals.message_for(selected[0]))
+            for field,value in [('elapsedSeconds',239),('elapsedSeconds',481),('target','match'),('marketReady',False)]:
+                bad=deepcopy(row);bad['signal'][field]=value
+                self.assertEqual(signals.notification_cards({'calculationCandidates':[bad]}),[])
+            for code in ('data','rules','prices','quote','suspended','overtime'):
+                bad=deepcopy(row);bad['signal']['reasonCodes'].append(code)
+                self.assertEqual(signals.notification_cards({'calculationCandidates':[bad]}),[])
+
     def test_calculation_only_candidates_are_never_forwarded(self):
         rows=[]
         for event, lines in [("A",[40.5,41.5,42.5]),("B",[45.5,46.5,47.5])]:
@@ -230,7 +247,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         queued=list(signals.PENDING.values())
         self.assertTrue(queued[0]["experimental"])
         self.assertEqual(queued[0]["forecast_id"],"immutable-id")
-        self.assertEqual(signals.public_status()["notification_mode"],"experimental")
+        self.assertEqual(signals.public_status()["notification_mode"],"validated_only")
 
     async def test_new_lines_are_labeled_updates_and_exact_duplicates_are_suppressed(self):
         await signals.deliver([])

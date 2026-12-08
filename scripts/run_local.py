@@ -47,7 +47,7 @@ os.environ.update(SIGNAL_SERVER_ENABLED='1',SIGNAL_EXPERIMENTAL_ENABLED='1',
     SIGNAL_LIFECYCLE_PATH=str(RUNTIME/'lifecycle.sqlite3'),
     LEARNING_STATE_PATH=str(RUNTIME/'learning.sqlite3'),
     FORECAST_JOURNAL_PATH=str(RUNTIME/'forecasts.sqlite3'),
-    PARI_LOCAL_MODE='1')
+    PARI_LOCAL_MODE='1',SIGNAL_SITE_CALCULATIONS_ENABLED=str(config.get('SIGNAL_SITE_CALCULATIONS_ENABLED','0')))
 os.environ['RENDER_GIT_COMMIT']=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
 import signal_lifecycle
 import signal_audit_buffer

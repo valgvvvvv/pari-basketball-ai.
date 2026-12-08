@@ -20,7 +20,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-07-ai-comparison-v15',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-08-observations-v16',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -62,7 +62,8 @@ def experimental_enabled():
 
 
 def notification_mode():
-    return 'experimental' if experimental_enabled() and os.environ.get('SIGNAL_CONFIRMED_ONLY') != '1' else 'confirmed_only'
+    if not experimental_enabled() or os.environ.get('SIGNAL_CONFIRMED_ONLY')=='1':return 'confirmed_only'
+    return 'signals_and_site_calculations' if os.environ.get('SIGNAL_SITE_CALCULATIONS_ENABLED')=='1' else 'validated_only'
 
 
 def notification_policy_allows(card):
@@ -189,7 +190,7 @@ def calculation_direction_cards(result):
 
 
 def notification_cards(result):
-    """Deliver checked signals only; score/time previews remain on the site."""
+    """Keep verified signals and explicitly opted-in research observations distinct."""
     if not experimental_enabled() or os.environ.get('SIGNAL_CONFIRMED_ONLY') == '1':
         STATUS['selection_diagnostics'] = {'mode': 'confirmed_only', 'selected': 0}
         return []
@@ -199,20 +200,34 @@ def notification_cards(result):
                   and (card.get('signal')or{}).get('analysisConfirmed') is True]
     incomplete = len(raw_candidates)-len(candidates)
     confirmed = experimental_cards({'researchCandidates': candidates})
+    observations=[]
+    observation_enabled=os.environ.get('SIGNAL_SITE_CALCULATIONS_ENABLED')=='1'
+    raw_calculations=result.get('calculationCandidates') or calculation_direction_cards(result)
+    confirmed_keys={(str(c['event']),c['signal']['target'],c['signal']['period']) for c in confirmed}
+    blocked_observations=0
+    for card in raw_calculations:
+        s=card.get('signal')or{}
+        key=(str(card.get('event')),s.get('target'),s.get('period'))
+        if key in confirmed_keys:continue
+        if (not observation_enabled or s.get('target')!='quarter' or s.get('marketReady') is not True or not notification_policy_allows(card) or
+            set(s.get('reasonCodes')or[])&{'data','probabilities','rules','overtime','prices','quote','suspended'}):
+            blocked_observations+=1;continue
+        observations.append({**card,'experimental':True,'calculation_only':True})
     STATUS['selection_diagnostics'] = {
         **STATUS.get('selection_diagnostics', {}),
-        'mode': 'validated_only' if confirmed else 'no_eligible_quarter_signal',
+        'mode':notification_mode(),
         'site_priority_seen': len(result.get('cards', [])),
         'research_candidates_seen': len(result.get('researchCandidates', [])),
         'calculation_candidates_seen': len(result.get('calculationCandidates', [])),
         'confirmed_selected': len(confirmed),
-        'preliminary_selected': 0,
-        'selected': len(confirmed),
+        'preliminary_selected':len(observations),
+        'selected':len(confirmed)+len(observations),
         'incomplete_statistics_rejected':incomplete,
-        'preliminary_delivery_enabled':False,
+        'preliminary_delivery_enabled':observation_enabled,
+        'calculation_observations_blocked':blocked_observations,
         'policy': 'quarter_4_to_8_minutes_only',
     }
-    return confirmed
+    return confirmed+observations
 
 def message_for(card):
     ai_note=local_ai.telegram_line(card)
@@ -246,8 +261,13 @@ def message_for(card):
                         isinstance(probability, (int, float)) and math.isfinite(probability) else '')
     stability_note = ('Сценарная устойчивость направления не подтверждена; это не уверенный сигнал.' if card.get('calculation_only') else
                       'Направление сохраняется в сценариях риска. Это не проверенная вероятность выигрыша.')
+    components=(signal.get('ensemble')or{}).get('components')or[]
+    composition='Компоненты: '+', '.join(str(x.get('label')or x.get('family')) for x in components) if components else ''
+    review=card.get('delivery_review')or{}
+    comparison_note='Обучаемая модель расходится с направлением.' if review.get('challenger_disagrees') else ''
     return lifecycle.clean_text((heading + card['teams'] + '\n' + label +
             '\n' + stability_note + ('\n' + probability_note if probability_note else '') +
+            ('\n'+composition if composition else '')+('\n'+comparison_note if comparison_note else '')+
             '\n' + card.get('context', '') +
             market_note + ('\n'+ai_note if ai_note else '') +
             '\nИзменение линии — обновление наблюдения, а не новый вход.' +
@@ -627,6 +647,8 @@ def queue_notifications(data, result=None):
     for card in candidates:
         event = events.get(str(card['event']), {})
         review = signal_review.review(card, event)
+        if card.get('calculation_only') and review.get('allow') is False and review.get('reason')=='challenger_disagrees':
+            review={**review,'allow':True,'challenger_disagrees':True,'reason':'research_observation_with_challenger_disagreement'}
         decisions.append({'event':str(card['event']), 'target':card['signal']['target'],
                           'period':card['signal']['period'], 'line':card['signal']['line'], **review})
         if review.get('allow') is not True:
@@ -647,7 +669,7 @@ def queue_notifications(data, result=None):
     STATUS['delivery_review_policy'] = signal_review.POLICY
     STATUS.pop('queue_error',None)
     STATUS['delivery_review_decisions'] = decisions
-    STATUS['challenger_disagreements'] = sum(r['available'] and not r['allow'] for r in decisions)
+    STATUS['challenger_disagreements'] = sum(r['available'] and (not r['allow'] or r.get('challenger_disagrees',False)) for r in decisions)
     STATUS['notification_candidates'] = len(notifications)
     emit_diagnostic("SIGNAL_BOT_QUEUE", {
         "events": len(data.get('events', [])), "priority_cards": len(cards),
