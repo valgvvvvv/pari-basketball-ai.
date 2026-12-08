@@ -133,6 +133,7 @@ def make_context(event, evaluations, checked_at, diagnostics=None):
             if previous and len(previous)==period-1 and all(pair_ok(q) for q in previous) else None,
         'market_confirmed':signal.get('marketReady') is True,
         'confirmations':prediction.get('confirmations'),
+        'ensemble':prediction.get('ensemble'),
         'base':{'center':prediction.get('center'),'interval80':prediction.get('interval80'),
                 'pOver':signal.get('pOver'),'pUnder':signal.get('pUnder'),'calibrated':False},
         'learned':{k:(event.get('learning',{}).get('period')or{}).get(k) for k in ('status','center','interval80','model_scope','reason')},
@@ -247,7 +248,7 @@ def request(context):
 
 def signature(context):
     values={k:context.get(k) for k in ('period','score','current_period_points','line','base','learned','historical_variant',
-        'history','completed_period_reference','confirmations')}
+        'history','completed_period_reference','confirmations','ensemble')}
     values['statistics']=[[r.get(k) for k in ('metric_key','home','away','period')] for r in context.get('statistics',[])]
     values['clock_bucket']=int(context['remaining_seconds']//15)
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()

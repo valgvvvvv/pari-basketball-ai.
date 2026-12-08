@@ -1299,7 +1299,7 @@ function calculationDataStatus(forecast,target){
   // A match-level possession diagnostic is not used by the quarter posterior.
   const possession=target==='match'?forecast?.estimate?.possession_model:null;
   const ready=forecast?.ready===true&&forecast?.kind!=='market_reference';
-  return {model:possession?.applied?'possession_shotmix':target==='match'?'score_clock':'gamma_poisson',
+  return {model:(forecast?.ensemble||forecast?.estimate?.ensemble)?.active?'distribution_pool_shadow':possession?.applied?'possession_shotmix':target==='match'?'score_clock':'gamma_poisson',
     requiredStatisticsReady:ready,
     requiredStatisticsMissing:ready?[]:[forecast?.reason||'нет пригодного расчёта']};
 }
@@ -1307,7 +1307,9 @@ function confirmationSummary(signal){
   const c=signal?.confirmations||{};
   const describe=(label,x)=>label+': '+(!x?.available?'нет данных':Number.isFinite(x.projection)?
     x.projection.toFixed(1)+' оч. · '+(x.agrees?'совпадает':'расходится'):'получено');
-  return describe('Владения и броски',c.possessions)+' · '+describe('История команд',c.history)+
+  const mixture=signal?.ensemble?.active?'Общая смесь: '+signal.ensemble.components.map(x=>x.label+' '+Math.round(x.weight*100)+'%').join(', ')+
+    ' · веса экспериментальные. ':'Одна доступная модель; объединение не выполнено. ';
+  return mixture+describe('Владения и броски',c.possessions)+' · '+describe('История команд',c.history)+
     ' · сценарии: '+(c.scenarios?.available?(c.scenarios.stable?'устойчивы':'расходятся'):'не проверены')+
     ' · фолы: '+(signal?.statisticsReady?'получены; бонус отдельно не подтверждён':'нет полного подтверждения');
 }
@@ -1338,11 +1340,14 @@ function signalEvaluations(ev,forecast,quarterForecast){
     timerVerified:ev?.timer_semantics_verified===true,
     clockValid:ev?.clock_integrity?.valid!==false&&!!findLiveClock(ev),
     scoreValid:validateScoreTimeline(ev,findLiveScore(ev),findLivePeriod(ev)).valid,
-    [periodTarget]:{...calculationDataStatus(quarterForecast,periodTarget),confirmationProjection:quarterForecast.possession_projection,
+    [periodTarget]:{...calculationDataStatus(quarterForecast,periodTarget),ensemble:quarterForecast.ensemble,
+      confirmationProjection:quarterForecast.possession_projection,
       historicalProjection:quarterForecast.history_model?.ready?quarterForecast.history_model.projection:null,
       statisticsReady:required.every(k=>periodMetrics.has(k))&&!(ev.statistics_quality?.conflicts||[]).length,
       statisticsMissing:required.filter(k=>!periodMetrics.has(k)),ready:quarterForecast.ready,current:quarterForecast.current,preliminary:quarterForecast.preliminary,probabilities:withMarkets(sensitivity.quarter,periodTarget)},
-    match:{...calculationDataStatus(forecast,'match'),ready:forecast.ready&&forecast.kind==="live_tempo",current:forecast.estimate?.current,preliminary:forecast.estimate?.preliminary,
+    match:{...calculationDataStatus(forecast,'match'),ensemble:forecast.estimate?.ensemble,
+      confirmationProjection:forecast.estimate?.possession_model?.projectionExact,
+      ready:forecast.ready&&forecast.kind==="live_tempo",current:forecast.estimate?.current,preliminary:forecast.estimate?.preliminary,
       probabilities:withMarkets(sensitivity.match,"match")}
   });
 }
@@ -1778,7 +1783,7 @@ function automaticQuarterForecast(ev,matchForecast=null) {
       completedQuarterTotals:previousQuarterTotals,historyPrior:historyContext,
       ...(canUseAggregatePrior?{priorPoints:aggregatePriorPoints,priorExposureSeconds:aggregatePriorExposureSeconds,priorQuarterCount:Number(period)-1}:{})});
     const distribution=window.PARIForecastCore.simulateQuarter(historyPosterior,quarterLines);
-    if(distribution)historyModel={...distribution,ready:true,projection:historyPosterior.projection,context:historyContext,
+    if(distribution)historyModel={...distribution,posterior:historyPosterior,ready:true,projection:historyPosterior.projection,context:historyContext,
       status:'shadow',calibrated:false,policy:'pari-history-gamma-context-v1'};
   }
   projection=posterior.projection;
@@ -1799,6 +1804,32 @@ function automaticQuarterForecast(ev,matchForecast=null) {
   poisson=window.PARIForecastCore.simulateQuarter(posterior,quarterLines,
     String(ev.id||"")+"|Q"+(period||"?")+"|"+String(clock||"no-clock"),100000);
   if(!poisson)return {ready:false,reason:"Не удалось вычислить полное распределение четверти"};
+  const baselineModel={...poisson,projection};
+  const combined=window.PARIForecastCore.combineQuarterDistributions({posterior,lines:quarterLines,
+    historyPosterior:historyModel.ready?historyModel.posterior:null,possessionProjection:possessionQuarterProjection,
+    regime:scoringRegime(ev)});
+  if(combined?.ensemble.active){poisson=combined;projection=combined.projection;source=combined.method;}
+  // In Q4, the regulation match and current quarter have exactly the same
+  // future horizon. Shift the same mixture by completed-period points.
+  const matchEstimate=matchForecast?.estimate;
+  if(combined?.ensemble.active&&periods===4&&period===4&&matchForecast?.ready&&
+     matchForecast.kind==='live_tempo'&&Number.isFinite(matchEstimate?.current)){
+    const offset=matchEstimate.current-current;
+    if(offset>=0){
+      const matchLines=(matchEstimate.poisson?.probabilities||[]).map(r=>({...r,line:r.line-offset}));
+      const matchCombined=window.PARIForecastCore.combineQuarterDistributions({posterior,lines:matchLines,
+        historyPosterior:historyModel.ready?historyModel.posterior:null,possessionProjection:possessionQuarterProjection,
+        regime:scoringRegime(ev)});
+      if(matchCombined){
+        if(!matchEstimate.base_model)matchEstimate.base_model={projection:matchEstimate.projection,poisson:matchEstimate.poisson};
+        matchEstimate.projection=Math.round((offset+projection)*10)/10;matchEstimate.ensemble=combined.ensemble;
+        matchEstimate.sigma=Math.sqrt(matchCombined.variance);
+        matchEstimate.poisson={...matchCombined,low80:matchCombined.low80+offset,high80:matchCombined.high80+offset,
+          low95:matchCombined.low95+offset,high95:matchCombined.high95+offset,
+          probabilities:matchCombined.probabilities.map(r=>({...r,line:r.line+offset}))};
+      }
+    }
+  }
   if(!Number.isFinite(projection)||projection<0){
     return {ready:false,reason:!period?"не определён номер четверти":!length?"не определена длительность четверти":!matchScore?"нет подтверждённого счёта":"нет данных для оценки темпа"};
   }
@@ -1825,8 +1856,9 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     home:currentQuarter?.pair?.[0]??null,away:currentQuarter?.pair?.[1]??null,
     score_source:source,elapsed:elapsedMinutes,low80:poisson.low80,high80:poisson.high80,
     low95:poisson.low95,high95:poisson.high95,poisson,lines:poisson.probabilities,
-    preliminary,context_factors:[source,"распределение Gamma-Poisson учитывает неопределённость темпа",...(quarterDynamics.applied?["диагностика темпа "+(quarterDynamics.rolling?"по окну 3–5 мин":"по периодам")+" · индекс ×"+quarterTempoFactor.toFixed(3)+" · изменение "+quarterDynamics.rawChange.toFixed(1)+"% · не добавляется повторно к Gamma-Poisson"]:["ускорение/спад не применены: "+quarterDynamics.reason]),...(possessionModel?["модель владений матча доступна отдельно, но не подменяет прогноз четверти"]:[])],
+    preliminary,context_factors:[source,combined?.ensemble.active?"Процент получен из общей смеси; калибровка и веса не проверены":"Доступна только исходная модель Gamma-Poisson",...(quarterDynamics.applied?["диагностика темпа "+(quarterDynamics.rolling?"по окну 3–5 мин":"по периодам")+" · изменение "+quarterDynamics.rawChange.toFixed(1)+"%"]:["динамика не получена: "+quarterDynamics.reason]),...(Number.isFinite(possessionQuarterProjection)?["числовой прогноз владений включён в смесь распределений"]:[])],
     possession_model:possessionModel, possession_projection:possessionQuarterProjection,
+    base_model:baselineModel,ensemble:combined?.ensemble||null,
     statistics_adjustment:quarterStatsAdjustment,tempo_dynamics:quarterDynamics,posterior,history_model:historyModel,distribution:poisson.distribution};
 }
 let userScrollIntentVersion = 0;
@@ -2090,7 +2122,7 @@ async function refreshLiveMatches() {
           const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
           const aiTag=window.PARILearning?.cardSummary?window.PARILearning.cardSummary(ev):'';
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
-            (preview?'<span class="research-signal">'+escapeHtml(preview.direction+' '+preview.line)+' · модель '+(preview.probability*100).toFixed(1)+'% · '+(preview.analysisConfirmed?'проверки согласованы; не калибровано':'направление не подтверждено')+'</span>':'')+aiTag+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
+            (preview?'<span class="research-signal">'+escapeHtml(preview.direction+' '+preview.line)+' · '+(preview.ensemble?.active?'общая смесь ':'модель ')+(preview.probability*100).toFixed(1)+'% · '+(preview.analysisConfirmed?'проверки согласованы; не калибровано':'направление не подтверждено')+'</span>':'')+aiTag+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
   
         } catch (renderError) {
           // A failed forecast/AI submodel must not hide source facts from the card.

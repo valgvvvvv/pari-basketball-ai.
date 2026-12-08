@@ -1,29 +1,32 @@
 const assert=require('node:assert/strict'),core=require('../static/forecast-core.js');
 const now=Date.parse('2026-11-27T12:00:00Z');
 const input={eventId:'a',nowMs:now,ageSeconds:10,timerVerified:true,scoreValid:true,paused:false,period:3,periodCount:4,
-  periodLengthSeconds:600,remainingSeconds:240,matchForecastReady:true,periodForecastReady:true};
+  periodLengthSeconds:600,remainingSeconds:240,matchForecastReady:true,periodForecastReady:true,
+  markets:[{target:'quarter',period:3,line:40.5,overOdds:1.9,underOdds:1.9,suspended:false}]};
 const rank=patch=>core.rankLiveMatch({...input,...patch});
 assert.equal(rank({}).tier,0,'both forecast blocks with verified fresh data are top-ranked');
 assert.equal(rank({}).priority,false);
-assert.equal(rank({paused:true}).tier,1,'pause is a middle-tier caveat');
-assert.equal(rank({remainingSeconds:0}).tier,1,'period end is a middle-tier caveat');
-assert.equal(rank({remainingSeconds:600}).tier,1,'period start is a middle-tier caveat');
-assert.equal(rank({timerVerified:false}).tier,1,'unconfirmed timer is a caveat when score and format exist');
-assert.equal(rank({matchForecastReady:true,periodForecastReady:false}).tier,1,'one available forecast is middle tier');
-assert.equal(rank({matchForecastReady:false,periodForecastReady:true}).tier,1,'one available forecast is middle tier');
-assert.equal(rank({matchForecastReady:false,periodForecastReady:false}).tier,2,'no calculated forecast is bottom tier');
-assert.equal(rank({ageSeconds:91}).tier,2,'stale source is bottom tier');
-assert.equal(rank({timerVerified:false,remainingSeconds:null}).tier,2,'missing clock value is bottom tier');
-assert.equal(rank({scoreValid:false}).tier,2,'invalid score is bottom tier');
-assert.equal(rank({periodCount:null}).tier,2,'unknown competition format is bottom tier');
-assert.equal(rank({period:5}).tier,2,'period outside format is bottom tier');
-assert.equal(rank({markets:[],estimates:[]}).tier,0,'market availability does not decide forecast readiness');
+assert.equal(rank({paused:true}).tier,2,'pause follows open markets');
+assert.equal(rank({remainingSeconds:0}).tier,2,'period end follows open markets');
+assert.equal(rank({remainingSeconds:600}).tier,2,'period start is paused readiness');
+assert.equal(rank({timerVerified:false}).tier,4,'unconfirmed timer is bottom tier');
+assert.equal(rank({matchForecastReady:true,periodForecastReady:false}).tier,0,'open quarter market controls readiness');
+assert.equal(rank({matchForecastReady:false,periodForecastReady:true}).tier,0,'open quarter market controls readiness');
+assert.equal(rank({matchForecastReady:false,periodForecastReady:false}).tier,0,'sorting does not promote model confidence');
+assert.equal(rank({remainingSeconds:420}).tier,1,'open market outside the time window');
+assert.equal(rank({remainingSeconds:30}).tier,3,'last minute follows pauses');
+assert.equal(rank({ageSeconds:91}).tier,4,'stale source is bottom tier');
+assert.equal(rank({timerVerified:false,remainingSeconds:null}).tier,4,'missing clock value is bottom tier');
+assert.equal(rank({scoreValid:false}).tier,4,'invalid score is bottom tier');
+assert.equal(rank({periodCount:null}).tier,4,'unknown competition format is bottom tier');
+assert.equal(rank({period:5}).tier,4,'period outside format is bottom tier');
+assert.equal(rank({markets:[],estimates:[]}).tier,3,'missing market follows pauses');
 assert.equal(rank({markets:[],estimates:[]}).probability,null,'unvalidated probabilities are not used for sorting');
 const rows=[{id:'closed',tier:2,probability:.99},{id:'weak',tier:0,probability:.65},{id:'strong',tier:0,probability:.85},{id:'unknown',tier:1,probability:null}];
 assert.deepEqual(rows.sort(core.compareLiveMatches).map(x=>x.id),['strong','weak','unknown','closed'],
   'readiness tier sorts first; probability does not reorder matches');
 assert.equal(core.compareLiveMatches({id:'a',tier:0},{id:'b',tier:0}),-1,'stable ID tie prevents random order');
-console.log('match order: ready / caveat / missing-data tiers, market-independent readiness and stable ordering OK');
+console.log('match order: open market windows / pauses / closing markets / missing-data tiers OK');
 let probabilityState=core.stableLiveQueue([
   {id:'a',tier:0,probability:.60},{id:'b',tier:0,probability:.90}
 ],null,0);

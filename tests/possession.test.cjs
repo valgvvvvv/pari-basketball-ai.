@@ -32,8 +32,23 @@ assert.equal(checkedQuarter.ready,true);
 assert.ok(Math.abs(checkedQuarter.possession_projection-(38+f.possPerMinute*2*f.pointsPerPossession))<1e-9,
  'quarter check must use 2 minutes remaining and exclude 42 completed-period points');
 ctx.checkedQuarter=checkedQuarter;
-assert.equal(vm.runInContext('calculationDataStatus(checkedQuarter,"quarter").model',ctx),'gamma_poisson',
- 'possession confirmation must not mislabel the primary probability model');
+assert.equal(vm.runInContext('calculationDataStatus(checkedQuarter,"quarter").model',ctx),'distribution_pool_shadow',
+ 'the headline probability must use the combined distribution');
+assert.equal(checkedQuarter.ensemble.active,true);
+assert.notEqual(checkedQuarter.projection,checkedQuarter.base_model.projection);
+const cumulative4=Object.fromEntries(Object.keys(live).map(k=>[k,live[k]+2*prior[k]]));
+ctx.event4={...event,period:4,score:[82,82],period_scores:[[21,21],[21,21],[21,21],[19,19]],
+ external_statistics:rows(cumulative4),period_statistics:[1,2,3].flatMap(period=>rows(prior).map(r=>({...r,period}))),
+ verified_total_markets:[{target:'quarter',period:4,line:54.5}]};
+ctx.adapted4=vm.runInContext('possessionModelContext(event4,{elapsed_seconds:2280,projection:180},4,"02:00")',ctx);
+assert.equal(ctx.adapted4.applied,true);
+ctx.match4={ready:true,kind:'live_tempo',estimate:{current:164,projection:180,possession_model:ctx.adapted4,
+ poisson:{probabilities:[{line:180.5}]}}};
+const q4=vm.runInContext('automaticQuarterForecast(event4,match4)',ctx);
+assert.equal(q4.ensemble.active,true);
+assert.ok(Math.abs(ctx.match4.estimate.projection-q4.projection-126)<1e-8,'same Q4 horizon, completed score added once');
+assert.ok(Math.abs(ctx.match4.estimate.poisson.probabilities[0].pOver-q4.lines.find(r=>r.line===54.5).pOver)<1e-10,
+ 'equivalent quarter and regulation match markets must have identical probabilities');
 ctx.event={...event,period_statistics:[]};const missing=vm.runInContext('possessionModelContext(event,{elapsed_seconds:1080,projection:180},2,"02:00")',ctx);assert.equal(missing.applied,false);assert.equal(missing.available,true);assert.ok(missing.linearBaseline>80);
 console.log('possession remainder: arithmetic oracle, non-cancellation, per-team bounds, 2x20, invalid input, full adapter OK');
 

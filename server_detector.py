@@ -94,6 +94,8 @@ function serverPriorityCards(data){
      current:forecast?.current,scenarioRange:forecast?.scenarioRange,
      historyModel:decision.target==='match'?null:(quarter.history_model||null),
      confirmations:decision.confirmations||null,
+     ensemble:forecast?.ensemble||null,
+     baselineCenter:forecast?.base_model?.projection??null,
      probabilityDistribution:forecast?.poisson?.probabilities||[],
      score:findLiveScore(ev),clock:findLiveClock(ev),period:findLivePeriod(ev),
      periodLengthSeconds:inferPeriodLengthForForecast(ev)?.seconds,

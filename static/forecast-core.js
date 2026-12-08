@@ -149,6 +149,65 @@
       method:posterior.method+" · точный расчёт",distribution:(posterior.scoringUnit??1)>1?
         "marked negative-binomial scoring stress":"negative-binomial predictive (Gamma-Poisson)"};
   }
+  function combineQuarterDistributions(input){
+    const base=input.posterior,reference=predictiveDistribution(base);
+    if(!reference)return null;
+    const families=[],excluded=[];
+    const pool=arrays=>{
+      const pmf=Array(Math.max(...arrays.map(a=>a.length))).fill(0);
+      for(const a of arrays)for(let k=0;k<a.length;k++)pmf[k]+=a[k]/arrays.length;
+      return pmf;
+    };
+    // Keep correlated trajectory scenarios inside one tempo family. They never
+    // acquire extra family weight merely because more scenarios are available.
+    const tempo=[reference.pmf],regime=input.regime;
+    if(regime?.available&&regime.candidate&&base.remainingMinutes>0){
+      for(const rate of [regime.recentRate,regime.previousRate]){
+        if(!Number.isFinite(rate)||rate<0)continue;
+        const d=predictiveDistribution({...base,alpha:.5+rate*1.5,beta:1.5,scoringUnit:3});
+        if(d)tempo.push(d.pmf);
+      }
+    }
+    families.push({family:'tempo',label:'Темп и ход матча',pmf:pool(tempo),scenarios:tempo.length});
+    const history=input.historyPosterior;
+    if(history&&history.current===base.current&&history.remainingMinutes===base.remainingMinutes&&
+       history.elapsedSeconds===base.elapsedSeconds){
+      const d=predictiveDistribution(history);
+      if(d)families.push({family:'history',label:'История команд',pmf:d.pmf});
+      else excluded.push('history_invalid_distribution');
+    }else excluded.push(history?'history_horizon_mismatch':'history_unavailable');
+    const center=input.possessionProjection,mu=center-base.current;
+    if(Number.isFinite(center)&&mu>0&&base.remainingMinutes>0){
+      // The possession engine supplies a separately computed numerical center. Its
+      // dispersion has not been fitted: retain baseline Gamma shape explicitly.
+      const d=predictiveDistribution({...base,beta:base.alpha*base.remainingMinutes/mu});
+      if(d)families.push({family:'possessions',label:'Владения и реализация',pmf:d.pmf,
+        dispersion:'shared_baseline_shape_not_fitted'});
+      else excluded.push('possessions_invalid_distribution');
+    }else excluded.push('possessions_unavailable');
+    const pmf=pool(families.map(f=>f.pmf)),mass=pmf.reduce((a,b)=>a+b,0);
+    if(!Number.isFinite(mass)||Math.abs(mass-1)>1e-8)return null;
+    let cumulative=0;const cdf=pmf.map(p=>(cumulative+=p));
+    const distribution={pmf,at:k=>k<0?0:k>=cdf.length?1:cdf[Math.floor(k)],
+      quantile:q=>base.current+cdf.findIndex(p=>p>=q),tailErrorBound:Math.max(0,1-mass)};
+    const mean=pmf.reduce((s,p,k)=>s+k*p,0),variance=pmf.reduce((s,p,k)=>s+p*(k-mean)**2,0);
+    const active=families.length>1||tempo.length>1;
+    const ensemble={active,status:'shadow',calibrated:false,policy:'equal_family_linear_pool_v1',weightsFitted:false,
+      independentModels:false,excluded,components:families.map(f=>({family:f.family,label:f.label,
+        weight:1/families.length,scenarios:f.scenarios??1,dispersion:f.dispersion??'model_predictive',
+        projection:base.current+f.pmf.reduce((s,p,k)=>s+k*p,0)}))};
+    const baseline=simulateQuarter(base,input.lines||[]);
+    return {...baseline,projection:base.current+mean,mu:mean,variance,
+      low80:distribution.quantile(.1),high80:distribution.quantile(.9),
+      low95:distribution.quantile(.025),high95:distribution.quantile(.975),
+      probabilities:(input.lines||[]).filter(r=>r.line!=null&&Number.isFinite(Number(r.line))).map(r=>lineProbability(base,distribution,r)),
+      meanUncertaintyVariance:Math.max(0,variance-mean),meanUncertaintySd:Math.sqrt(Math.max(0,variance-mean)),
+      tailErrorBound:distribution.tailErrorBound,ensemble,
+      calculation:active?'experimental_linear_distribution_pool':baseline.calculation,
+      distribution:active?'experimental mixture of predictive distributions':baseline.distribution,
+      method:active?'Экспериментальная смесь распределений · веса не обучены':baseline.method};
+  }
+
   // Sensitivity, not independent model votes or calibration: the same observed game
   // with full history, the last completed period, and current-period-only exposure.
   function quarterSensitivity(posterior,lines){
@@ -360,7 +419,7 @@
       possPerMinute:rate,teams,segmentSeconds,priorSeconds,calibrated:false,predictionIncludesOvertime:false,
       method:"recent-period shot volume × pooled beta shooting conversion",policy:"possession-shotmix-beta-v1"};
   }
-  const MODEL_VERSION="regulation-research-v8-possession-shotmix";
+  const MODEL_VERSION="regulation-research-v9-distribution-pool-shadow";
   const REASONS={context:"Не подтверждены дополнительные данные для уверенного допуска",regime:"Обнаружено изменение результативности; прежний темп нестабилен",data:"Не подтверждены свежесть, счёт или таймер",window:"Вне окна отбора",preliminary:"Предварительный расчёт",
     probabilities:"Некорректное распределение",rules:"Правила рынка не подтверждены",overtime:"Прогноз основного времени несовместим с рынком с ОТ",
     prices:"Не подтверждены обе цены ТБ/ТМ",suspended:"Рынок приостановлен PARI",quote:"Линия устарела или время котировки неизвестно",
@@ -443,7 +502,7 @@
           status:critical?"shadow":"research",priority:false,calibrated:false,modelVersion:MODEL_VERSION,
           confidenceProbability:null,confidenceStatus:'not_independently_validated',
           dataProfile:statisticsUsed?'boxscore_checked':'score_time_model',
-          statisticsUsed,analysisConfirmed,confirmations,
+          statisticsUsed,analysisConfirmed,confirmations,ensemble:f.ensemble||null,
           evidence:{scoreTime:!badData,statisticsAvailable:statisticsReady===true,
             statisticsUsed,missingStatistics:statisticsMissing,
             scenarios:x.robustness?.available===true&&x.robustness?.directionStable===true,
@@ -545,6 +604,6 @@
       automaticPriorityEnabled:false,calibrated:false,
       reasons:Object.entries(reasons).map(([code,lines])=>({code,lines,label:REASONS[code]||code})).sort((a,b)=>b.lines-a.lines||(a.code<b.code?-1:a.code>b.code?1:0))};
   }
-  return {historicalPeriodContext,scoringDrought,scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
+  return {combineQuarterDistributions,historicalPeriodContext,scoringDrought,scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
     summarizeSignals,selectPrioritySignals,evaluateSignals,marketComparison,MODEL_VERSION};
 });
