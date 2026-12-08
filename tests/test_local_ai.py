@@ -160,7 +160,42 @@ class LocalAITests(unittest.TestCase):
             self.assertNotIn('probability',result)
             self.assertEqual(set(payload['format']['properties']),{'expected_total','risks'})
             self.assertEqual(result['outlook'],'under')
-            self.assertEqual(ai._STATUS['response_mode'],'numeric_compact_v1')
+            self.assertEqual(ai._STATUS['response_mode'],'numeric_compact_v2')
+
+    def test_long_waiting_first_answer_precedes_repeated_refresh(self):
+        now=time.time();c={'period':2,'period_length_seconds':600,'remaining_seconds':300}
+        with patch.object(ai,'_SELECTED',('',0)),patch.object(ai,'_SIGNALLED',{'refresh':now}),\
+             patch.object(ai,'_RESULTS',{'refresh':{'period':2}}),\
+             patch.object(ai,'_QUEUED_AT',{'new':now-200,'refresh':now-30}),\
+             patch.object(ai,'_ATTEMPTS',{'refresh':now-1000}):
+            self.assertLess(ai.queue_rank(('new',c),now),ai.queue_rank(('refresh',c),now))
+
+    def test_running_match_is_first_in_displayed_queue(self):
+        now=time.time();c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai,'_INPUTS',{'one':c,'other':dict(c)}),patch.object(ai,'_ATTEMPTS',{}),\
+             patch.object(ai,'_FINGERPRINTS',{}),patch.object(ai,'_RETRY_AT',{}),\
+             patch.object(ai,'_STATUS',{'state':'analyzing','event_id':'one','request_started_at':now-10}),\
+             patch.object(ai,'_DURATIONS',[30]):
+            self.assertEqual(ai.queue_info('one')['position'],1)
+            self.assertEqual(ai.queue_info('one')['estimated_wait_seconds'],0)
+            self.assertEqual(ai.queue_info('other')['position'],2)
+            self.assertAlmostEqual(ai.queue_info('other')['estimated_wait_seconds'],20,delta=1)
+
+    def test_request_keeps_model_numbers_but_excludes_ui_explanations_and_votes(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        c.update(learned={'status':'shadow','center':41.3,'reason':'long UI explanation'},
+            ensemble={'policy':'implementation detail','components':[{'family':'tempo','projection':42,'weight':1,'label':'UI label'}]},
+            agents={'votes':{'support':20}})
+        with patch.object(ai.httpx,'Client') as client,patch.object(ai.experience,'feedback',return_value={}):
+            client.return_value.__enter__.return_value.post.return_value.json.return_value={
+                'message':{'content':json.dumps({'expected_total':39,'risks':[]})}}
+            ai.request(c)
+            sent=json.loads(client.return_value.__enter__.return_value.post.call_args.kwargs['json']['messages'][1]['content'])
+            self.assertEqual(sent['learned']['center'],41.3)
+            self.assertEqual(sent['ensemble']['components'],[{'family':'tempo','projection':42,'weight':1}])
+            for key in ('agents','source_time','event_id'):
+                self.assertNotIn(key,sent)
+            self.assertNotIn('reason',sent['learned'])
 
     def test_numeric_schema_requires_a_number_when_core_context_is_ready(self):
         c=ai.make_context(self.event,self.rows,self.stamp)

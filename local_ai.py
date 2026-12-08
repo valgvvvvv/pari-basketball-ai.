@@ -233,7 +233,16 @@ def submit(data, result, histories=None):
 
 
 def request(context):
-    compact={k:v for k,v in context.items() if k not in ('history','statistics','recent_snapshots','teams','agents','reason_codes')}
+    compact={k:v for k,v in context.items() if k not in (
+        'history','statistics','recent_snapshots','teams','agents','reason_codes',
+        'event_id','start_time','source_time','clock')}
+    # Keep numeric evidence and availability, not repeated UI explanations or
+    # implementation metadata. The complete input remains in the audit digest.
+    compact['learned']={k:v for k,v in (context.get('learned')or{}).items() if k!='reason'}
+    compact['historical_variant']={k:v for k,v in (context.get('historical_variant')or{}).items() if k!='reason'}
+    pool=context.get('ensemble')or{}
+    compact['ensemble']={'components':[{k:v for k,v in row.items() if k not in ('label','dispersion')}
+        for row in pool.get('components',[])], 'excluded':pool.get('excluded')}
     compact['history_period_scores']=[{'team':t.get('name'),'participant_id':t.get('participant_id'),
         'games':[{'start_time':g.get('start_time'),'participants':g.get('participants',[])} for g in t.get('games',[])]}
         for t in context['history'].get('teams',[])]
@@ -248,7 +257,6 @@ def request(context):
         except (ValueError,TypeError,AttributeError):offset=None
         snapshots.append([r.get('period'),r.get('clock'),r.get('score'),r.get('period_scores'),offset])
     compact['recent_snapshots']={'columns':['period','clock','score','period_scores','seconds_after_source'],'rows':snapshots}
-    compact['agents']=context['agents'].get('votes')
     compact['outcome_feedback']=experience.feedback(context)
     # Null placeholders duplicate the explicit missing-data list. Keep zeros,
     # false flags and positional list entries; never discard available numbers.
@@ -262,7 +270,7 @@ def request(context):
     with httpx.Client(trust_env=False,timeout=75) as client:
         response=client.post(URL+'/api/chat',json={'model':MODEL,'stream':False,'think':False,'format':schema,
             'keep_alive':'10m','options':{'temperature':0,'num_ctx':4096,'num_predict':96,'num_thread':8},
-            'messages':[{'role':'system','content':FAST_SYSTEM+'\nWhen numeric_required=true, provide a cautious numeric final-period estimate using the supplied scoring anchors/time. Missing shots or fouls belongs in risks, not a null answer. Keep summary brief.'},{'role':'user','content':json.dumps(compact,ensure_ascii=False,separators=(',',':'))}]})
+            'messages':[{'role':'system','content':FAST_SYSTEM},{'role':'user','content':json.dumps(compact,ensure_ascii=False,separators=(',',':'))}]})
         response.raise_for_status();body=response.json()
     if body.get('done_reason')=='length':raise ValueError('truncated_response')
     raw=json.loads(body['message']['content'])
@@ -273,7 +281,7 @@ def request(context):
     with _LOCK:
         _STATUS['last_prompt_tokens']=body.get('prompt_eval_count')
         _STATUS['last_output_tokens']=body.get('eval_count')
-        _STATUS['response_mode']='numeric_compact_v1'
+        _STATUS['response_mode']='numeric_compact_v2'
         _STATUS['last_generation_seconds']=round((body.get('eval_duration')or 0)/1e9,2)
         _STATUS['last_prompt_seconds']=round((body.get('prompt_eval_duration')or 0)/1e9,2)
         _STATUS['last_load_seconds']=round((body.get('load_duration')or 0)/1e9,2)
@@ -292,14 +300,22 @@ def signature(context):
 
 def queue_rank(item,now):
     identity,c=item
-    age=min(180,now-_ATTEMPTS[identity]) if identity in _ATTEMPTS else 90
-    boost=30 if identity==_SELECTED[0] and now-_SELECTED[1]<120 else 0
-    if now-_SIGNALLED.get(identity,0)<180:boost+=20
     cached=_RESULTS.get(identity)or{}
-    if cached.get('period')!=c.get('period'):boost+=30
-    if 240<=c['period_length_seconds']-c['remaining_seconds']<=480:boost+=10
+    missing=cached.get('period')!=c.get('period')
+    waiting=max(0,now-_QUEUED_AT.get(identity,_ATTEMPTS.get(identity,now-90)))
+    boost=15 if identity==_SELECTED[0] and now-_SELECTED[1]<120 else 0
     urgent=now-_SIGNALLED.get(identity,0)<180
-    return (0 if urgent else 1,-age-boost,_ATTEMPTS.get(identity,0))
+    # A first answer must not lose forever to refreshes whose attempt age was
+    # previously capped above the fixed priority of unseen matches.
+    lane=0 if urgent and missing else 1 if waiting>=90 else 2 if urgent else 3 if missing else 4
+    return (lane,-waiting-boost,_ATTEMPTS.get(identity,0))
+
+
+def eligible_queue(now):
+    eligible=[(k,c) for k,c in _INPUTS.items() if 0<=now-c['source_time']<=MAX_CONTEXT_AGE and c['remaining_seconds']>0 and
+        now>=_RETRY_AT.get(k,0) and now-_ATTEMPTS.get(k,0)>=15 and
+        (signature(c)!=_FINGERPRINTS.get(k) or now-_ATTEMPTS.get(k,0)>=120)]
+    return sorted(eligible,key=lambda item:(now-item[1]['source_time']>FRESH_CONTEXT_AGE,queue_rank(item,now)))
 
 
 def _run():
@@ -326,10 +342,7 @@ def _run():
             last_review=time.time()
         with _LOCK:
             now=time.time()
-            eligible=[(k,c) for k,c in _INPUTS.items() if 0<=now-c['source_time']<=MAX_CONTEXT_AGE and c['remaining_seconds']>0 and
-                now>=_RETRY_AT.get(k,0) and now-_ATTEMPTS.get(k,0)>=15 and
-                (signature(c)!=_FINGERPRINTS.get(k) or now-_ATTEMPTS.get(k,0)>=120)]
-            eligible.sort(key=lambda item:(now-item[1]['source_time']>FRESH_CONTEXT_AGE,queue_rank(item,now)))
+            eligible=eligible_queue(now)
             selected=copy.deepcopy(eligible[0]) if eligible else None
         if not selected:
             _WAKE.wait(2);_WAKE.clear();continue
@@ -408,15 +421,18 @@ def status():
 def queue_info(identity):
     """Observed wait plus a labeled estimate, never a promised completion time."""
     now=time.time();identity=str(identity)
-    running=_STATUS.get('state')=='analyzing' and _STATUS.get('event_id')==identity
-    queued=sorted(((k,c) for k,c in _INPUTS.items() if k in _QUEUED_AT),key=lambda x:queue_rank(x,now))
-    order=[k for k,_ in queued]
+    active=str(_STATUS.get('event_id')) if _STATUS.get('state')=='analyzing' else None
+    running=active==identity
+    queued=eligible_queue(now)
+    order=([active] if active else [])+[k for k,_ in queued if k!=active]
     position=order.index(identity)+1 if identity in order else None
     average=sum(_DURATIONS)/len(_DURATIONS) if _DURATIONS else None
+    active_elapsed=max(0,now-_STATUS.get('request_started_at',now)) if active else 0
+    estimate=max(0,(position-1)*average-active_elapsed) if position and average is not None and not running else 0 if running else None
     return {'state':'analyzing' if running else 'queued' if position else 'idle',
         'processing_seconds':round(max(0,now-_STATUS.get('request_started_at',now)),1) if running else 0,
         'position':position,'waiting_seconds':round(max(0,now-_QUEUED_AT.get(identity,now)),1),
-        'estimated_wait_seconds':round(max(0,(position-1))*average) if position and average is not None else None,
+        'estimated_wait_seconds':round(estimate) if estimate is not None else None,
         'estimate_only':True,'retry_after_seconds':round(max(0,_RETRY_AT.get(identity,0)-now),1)}
 
 
