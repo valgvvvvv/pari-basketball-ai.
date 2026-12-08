@@ -243,9 +243,16 @@ def request(context):
     pool=context.get('ensemble')or{}
     compact['ensemble']={'components':[{k:v for k,v in row.items() if k not in ('label','dispersion')}
         for row in pool.get('components',[])], 'excluded':pool.get('excluded')}
-    compact['history_period_scores']=[{'team':t.get('name'),'participant_id':t.get('participant_id'),
-        'games':[{'start_time':g.get('start_time'),'participants':g.get('participants',[])} for g in t.get('games',[])]}
-        for t in context['history'].get('teams',[])]
+    historical=[]
+    for team in context['history'].get('teams',[]):
+        games=team.get('games',[])
+        stages=sorted({stage for g in games for p in g.get('participants',[]) for stage in p.get('points',{})})
+        historical.append({'team':team.get('name'),'participant_id':team.get('participant_id'),
+            'stages':stages,'game_columns':['start_time','participants'],
+            'participant_columns':['id','points_by_stage'],
+            'games':[[g.get('start_time'),[[p.get('id'),[p.get('points',{}).get(stage) for stage in stages]]
+                for p in g.get('participants',[])]] for g in games]})
+    compact['history_period_scores']=historical
     compact['source_age_seconds']=round(max(0,time.time()-context['source_time']),1)
     compact['numeric_required']=numeric_context_ready(context)
     metrics=list(dict.fromkeys(r.get('metric_key') for r in context['statistics']))

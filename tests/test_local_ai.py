@@ -154,7 +154,7 @@ class LocalAITests(unittest.TestCase):
             self.assertEqual(json.loads(payload['messages'][1]['content'])['outcome_feedback'],feedback)
             sent=json.loads(payload['messages'][1]['content'])
             self.assertEqual(sent['history_period_scores'][0]['participant_id'],'a')
-            self.assertEqual(sent['history_period_scores'][0]['games'][0]['participants'][0]['id'],'a')
+            self.assertEqual(sent['history_period_scores'][0]['games'][0][1][0][0],'a')
             self.assertIn('source_age_seconds',sent)
             self.assertEqual(result['experience_cases_used'],1)
             self.assertNotIn('probability',result)
@@ -196,6 +196,22 @@ class LocalAITests(unittest.TestCase):
             for key in ('agents','source_time','event_id'):
                 self.assertNotIn(key,sent)
             self.assertNotIn('reason',sent['learned'])
+
+    def test_tabular_history_preserves_every_participant_period_and_unknown(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        c['history']['teams']=[{'name':'A','participant_id':'a','games':[{'start_time':100,
+            'participants':[{'id':'a','points':{'22':'0','23':'18','match':'72'}},
+                            {'id':'b','points':{'22':'12','match':'61'}}]}]}]
+        with patch.object(ai.httpx,'Client') as client,patch.object(ai.experience,'feedback',return_value={}):
+            client.return_value.__enter__.return_value.post.return_value.json.return_value={
+                'message':{'content':json.dumps({'expected_total':39,'risks':[]})}}
+            ai.request(c)
+            sent=json.loads(client.return_value.__enter__.return_value.post.call_args.kwargs['json']['messages'][1]['content'])
+            history=sent['history_period_scores'][0]
+            self.assertEqual(history['game_columns'],['start_time','participants'])
+            self.assertEqual(history['participant_columns'],['id','points_by_stage'])
+            self.assertEqual(history['stages'],['22','23','match'])
+            self.assertEqual(history['games'],[[100,[['a',['0','18','72']],['b',['12',None,'61']]]]])
 
     def test_numeric_schema_requires_a_number_when_core_context_is_ready(self):
         c=ai.make_context(self.event,self.rows,self.stamp)
