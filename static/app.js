@@ -2121,7 +2121,7 @@ async function refreshLiveMatches() {
           const researchTag=research.length?'<span class="research-signal">◉ Направление прошло сценарии риска · точность не проверена</span>':"";
           const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
           const aiTag=window.PARILearning?.cardSummary?window.PARILearning.cardSummary(ev):'';
-          const combinedTag=window.PARILearning?.combinedCardSummary?window.PARILearning.combinedCardSummary(evaluations,ev):'';
+          const combinedTag=window.PARILearning?.combinedCardSummary?window.PARILearning.combinedCardSummary(evaluations,ev,{quarter:quarterForecast,match:forecast}):'';
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
             combinedTag+aiTag+highlightTag + '<span class="live-match-title">' + teams + '</span><span class="live-match-meta">' + (details || "Событие получено из LIVE API PARI") + '</span>' + forecastHtml + '</button>'};
   

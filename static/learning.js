@@ -2,14 +2,26 @@
   'use strict';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
-  function combinedCardSummary(evaluations,event){
+  function combinedCardSummary(evaluations,event,forecasts={}){
     const candidates=(evaluations||[]).filter(s=>s.calculationAvailable===true&&finite(s.line)&&finite(s.probability)&&
       s.probability>=0&&s.probability<=1&&['ТБ','ТМ'].includes(s.direction)&&
       !(s.reasonCodes||[]).some(c=>['data','probabilities','overtime'].includes(c))&&
       (s.target==='match'||Number(s.period)===Number(event.period)));
     const periodRows=candidates.filter(s=>['quarter','half'].includes(s.target));
     const rows=(periodRows.length?periodRows:candidates.filter(s=>s.target==='match')).sort((a,b)=>a.line-b.line);
-    if(!rows.length)return '<span class="live-match-meta forecast-pending combined-card-direction">Общая модель: нет пригодного расчёта с линией</span>';
+    if(!rows.length){
+      const quarter=forecasts.quarter,match=forecasts.match;
+      const periodReady=quarter?.ready===true&&finite(quarter.projection);
+      const f=periodReady?quarter:match?.ready===true&&match.kind!=='market_reference'?match.estimate:null;
+      if(f&&finite(f.projection)){
+        const label=periodReady?(Number(event.period_count)===2?'Тайм ':'Q')+event.period:'Матч без ОТ';
+        const n=f.ensemble?.components?.length||1;
+        return '<span class="live-match-meta combined-card-direction">Общая модель · '+esc(label)+' · ориентир '+
+          f.projection.toFixed(1)+' оч. · компонентов '+n+'/3 · нет совместимой линии для процента ТБ/ТМ · эксперимент</span>';
+      }
+      return '<span class="live-match-meta forecast-pending combined-card-direction">Общая модель: '+
+        esc(quarter?.reason||match?.reason||'ожидает числового расчёта')+'</span>';
+    }
     const s=rows[Math.floor((rows.length-1)/2)],parts=s.ensemble?.components||[];
     const count=parts.length||1,target=s.target==='match'?'Матч без ОТ':(s.target==='half'?'Тайм ':'Q')+s.period;
     const caveat=(s.reasonCodes||[]).includes('suspended')?' · рынок приостановлен':

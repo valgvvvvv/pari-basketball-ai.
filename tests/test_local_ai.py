@@ -148,7 +148,7 @@ class LocalAITests(unittest.TestCase):
         feedback={'cases':[{'expected':45,'actual':43,'error':-2}],'mode':'bounded_outcome_feedback_not_weight_training'}
         with patch.object(ai.experience,'feedback',return_value=feedback),patch.object(ai.httpx,'Client') as client:
             response=client.return_value.__enter__.return_value.post.return_value
-            response.json.return_value={'message':{'content':json.dumps({'expected_total':39,'outlook':'under','summary':'Review','risks':[]})},'done_reason':'stop'}
+            response.json.return_value={'message':{'content':json.dumps({'expected_total':39,'risks':[]})},'done_reason':'stop','eval_count':20,'eval_duration':2000000000}
             result=ai.request(c)
             payload=client.return_value.__enter__.return_value.post.call_args.kwargs['json']
             self.assertEqual(json.loads(payload['messages'][1]['content'])['outcome_feedback'],feedback)
@@ -158,12 +158,15 @@ class LocalAITests(unittest.TestCase):
             self.assertIn('source_age_seconds',sent)
             self.assertEqual(result['experience_cases_used'],1)
             self.assertNotIn('probability',result)
+            self.assertEqual(set(payload['format']['properties']),{'expected_total','risks'})
+            self.assertEqual(result['outlook'],'under')
+            self.assertEqual(ai._STATUS['response_mode'],'numeric_compact_v1')
 
     def test_numeric_schema_requires_a_number_when_core_context_is_ready(self):
         c=ai.make_context(self.event,self.rows,self.stamp)
         with patch.object(ai.httpx,'Client') as client:
             response=client.return_value.__enter__.return_value.post.return_value
-            response.json.return_value={'message':{'content':json.dumps({'expected_total':None,'outlook':'unclear','summary':'Review','risks':[]})}}
+            response.json.return_value={'message':{'content':json.dumps({'expected_total':None,'risks':[]})}}
             with self.assertRaisesRegex(ValueError,'numeric_answer_missing'):ai.request(c)
             sent=client.return_value.__enter__.return_value.post.call_args.kwargs['json']
             self.assertEqual(sent['format']['properties']['expected_total'],{'type':'number'})

@@ -26,4 +26,10 @@ assert.ok(combinedCardSummary([{...combined,reasonCodes:['suspended']}],ev).incl
 assert.ok(!combinedCardSummary([{...combined,reasonCodes:['data']}],ev).includes('%'));
 assert.ok(!combinedCardSummary([{...combined,period:1}],ev).includes('%'));
 assert.ok(!combinedCardSummary([],ev).includes('%'));
+const withoutLine=combinedCardSummary([],ev,{quarter:{ready:true,projection:42.7}});
+assert.ok(withoutLine.includes('ориентир 42.7 оч.'));
+assert.ok(withoutLine.includes('нет совместимой линии'));
+assert.ok(!withoutLine.includes('нет пригодного'));
+assert.ok(!withoutLine.includes('%'));
+assert.ok(combinedCardSummary([],ev,{quarter:{ready:false,reason:'Нет подтверждённого таймера'}}).includes('Нет подтверждённого таймера'));
 console.log('Local AI UI escaping, stale state and disclosure: OK');
