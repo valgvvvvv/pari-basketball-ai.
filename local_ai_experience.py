@@ -49,6 +49,7 @@ def register(context,answer):
         if key in _STATE['pending'] or any(r['key']==key for r in _STATE['recent']):return False
         row={'key':key,'event_id':context['event_id'],'period':context['period'],'count':context['period_count'],
             'length':context['period_length_seconds'],'phase':phase(context),'league':str(context.get('league')or'')[:120],
+            'remaining_seconds':context['remaining_seconds'],'current_period_points':context.get('current_period_points'),
             'teams':context.get('teams'),'start_time':context.get('start_time'),'captured_at':context['source_time'],
             'generated_at':answer['generated_at'],'expected':answer['expected_total'],'line':context.get('line'),
             'outlook':answer.get('outlook'),'baseline':context['base'].get('center'),

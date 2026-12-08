@@ -52,6 +52,29 @@ class LocalAITests(unittest.TestCase):
             'period':2,'score':[30,34],'source_time':time.time()}}):
             self.assertTrue(ai.review('one')['stale'])
 
+    def test_current_score_is_not_a_final_period_projection(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        answer=ai.validate({'expected_total':20,'outlook':'under','summary':'Review','risks':[]},c)
+        self.assertIsNone(answer['expected_total'])
+        self.assertEqual(answer['outlook'],'unclear')
+        self.assertIn(ai.RISK_LABELS['insufficient_context'],answer['risks'])
+
+    def test_early_hot_and_cold_starts_require_an_independent_anchor(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        c.update(remaining_seconds=540,current_period_points=0,base={},learned={},historical_variant={})
+        value={'expected_total':38,'outlook':'under','summary':'Review','risks':[]}
+        self.assertIsNone(ai.validate(value,c)['expected_total'])
+        c['current_period_points']=20
+        self.assertIsNone(ai.validate(value,c)['expected_total'])
+        c['base']={'center':42}
+        self.assertEqual(ai.validate(value,c)['expected_total'],38)
+
+    def test_stale_ai_does_not_confirm_main_signal(self):
+        text=ai.telegram_line({'signal':{'period':2,'line':40.5,'direction':'ТМ'},
+            'ai_at_send':{'status':'shadow','period':2,'line':40.5,'outlook':'under','expected_total':39,'stale':True}})
+        self.assertNotIn('совпадает',text)
+        self.assertIn('устаревший',text)
+
     def test_enqueue_does_not_run_inference_or_mutate_input(self):
         data={'events':[self.event],'checked_at_utc':self.stamp}
         with patch.dict(os.environ,{'PARI_LOCAL_MODE':'1'}),patch.object(ai,'_INPUTS',{}),patch.object(ai,'request') as infer:
