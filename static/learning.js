@@ -2,6 +2,22 @@
   'use strict';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  function combinedCardSummary(evaluations,event){
+    const candidates=(evaluations||[]).filter(s=>s.calculationAvailable===true&&finite(s.line)&&finite(s.probability)&&
+      s.probability>=0&&s.probability<=1&&['ТБ','ТМ'].includes(s.direction)&&
+      !(s.reasonCodes||[]).some(c=>['data','probabilities','overtime'].includes(c))&&
+      (s.target==='match'||Number(s.period)===Number(event.period)));
+    const periodRows=candidates.filter(s=>['quarter','half'].includes(s.target));
+    const rows=(periodRows.length?periodRows:candidates.filter(s=>s.target==='match')).sort((a,b)=>a.line-b.line);
+    if(!rows.length)return '<span class="live-match-meta forecast-pending combined-card-direction">Общая модель: нет пригодного расчёта с линией</span>';
+    const s=rows[Math.floor((rows.length-1)/2)],parts=s.ensemble?.components||[];
+    const count=parts.length||1,target=s.target==='match'?'Матч без ОТ':(s.target==='half'?'Тайм ':'Q')+s.period;
+    const caveat=(s.reasonCodes||[]).includes('suspended')?' · рынок приостановлен':
+      (s.reasonCodes||[]).some(c=>['rules','prices','quote'].includes(c))?' · линия не подтверждена':'';
+    return '<span class="research-signal combined-card-direction">Общая модель · '+esc(target+' · '+s.direction+' '+s.line)+
+      ' · '+(s.probability*100).toFixed(1)+'% · компонентов '+count+'/3'+
+      (count===1?' · одна доступная модель':'')+esc(caveat)+' · эксперимент</span>';
+  }
   const aiReasons={format_unconfirmed_or_overtime:'не подтверждён формат или идёт овертайм',timer_unverified:'не подтверждён смысл таймера',
     timer_missing:'нет точных часов',timer_conflict:'часы источников расходятся',score_missing:'нет корректного счёта',
     source_conflict:'противоречие источников',source_timestamp_missing:'нет времени снимка',source_stale:'исходный снимок устарел',
@@ -152,7 +168,7 @@
       }
     }catch(_e){panel.textContent='Не удалось получить статус обучаемой модели. Основные расчёты продолжают работать.';}
   }
-  const api={empirical,comparable,summary,render,status,localReviewHtml,cardSummary};
+  const api={empirical,comparable,summary,render,status,localReviewHtml,cardSummary,combinedCardSummary};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   root.PARILearning=api;
   if(root.document){status();root.setInterval(status,60000);}

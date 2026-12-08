@@ -27,6 +27,10 @@ assert.ok(Math.abs(fallback.probabilities[0].pOver-original.probabilities[0].pOv
 const wrongScope=core.combineQuarterDistributions({posterior:base,historyPosterior:{...history,current:11},lines});
 assert.equal(wrongScope.ensemble.components.length,1);
 assert.ok(wrongScope.ensemble.excluded.includes('history_horizon_mismatch'));
+const two=core.combineQuarterDistributions({posterior:base,possessionProjection:100,lines});
+assert.equal(two.ensemble.components.length,2);
+assert.ok(two.ensemble.components.every(c=>c.weight===.5),'missing history redistributes weight across remaining models');
+assert.ok(Math.abs(two.projection-(15+100)/2)<1e-8);
 const regime=core.combineQuarterDistributions({posterior:base,historyPosterior:history,lines,
  regime:{available:true,candidate:true,recentRate:3,previousRate:1}});
 assert.equal(regime.ensemble.components.find(c=>c.family==='tempo').weight,.5,'trajectory scenarios cannot outvote another family');
