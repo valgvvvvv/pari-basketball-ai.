@@ -14,7 +14,7 @@ class LocalAITests(unittest.TestCase):
             'period_remaining_seconds':300,'score':[30,35],'clock':'05:00','timer_semantics_verified':True}
         self.rows=[{'event_id':'one','decision':{'target':'quarter','period':2,'line':40.5,'pOver':.6,'pUnder':.4},
             'prediction':{'current':20,'center':42,'interval80':[35,49]}}]
-        self.stamp=datetime.now(timezone.utc).isoformat()
+        self.stamp=datetime.fromtimestamp(time.time()-.01,timezone.utc).isoformat()
 
     def test_exact_period_and_fresh_verified_inputs(self):
         self.assertEqual(ai.make_context(self.event,self.rows,self.stamp)['current_period_points'],20)
@@ -182,3 +182,25 @@ class LocalAITests(unittest.TestCase):
             self.assertNotIn('one',ai._ATTEMPTS)
             data={'events':[dict(self.event)]};ai.attach(data)
             self.assertNotIn('local_ai_review',data['events'][0])
+
+    def test_sent_signal_has_priority_and_keeps_its_exact_line(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai,'_INPUTS',{'one':c,'other':dict(c)}),patch.object(ai,'_SIGNALLED',{}),\
+             patch.object(ai,'_SIGNAL_TARGETS',{}),patch.object(ai,'_ATTEMPTS',{'other':time.time()-1000}):
+            ai.prioritize_signal({'event':'one','signal':{'period':2,'line':44.5}})
+            self.assertEqual(ai._INPUTS['one']['line'],44.5)
+            self.assertLess(ai.queue_rank(('one',c),time.time()),ai.queue_rank(('other',c),time.time()))
+
+    def test_compact_statistics_preserve_confirmed_zero_and_timeline_offsets(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        c['statistics']=[{'metric_key':'turnovers','home':0,'away':1,'period':2}]
+        c['recent_snapshots']=[{'period':2,'clock':'05:05','score':[30,35],
+            'captured_at':datetime.fromtimestamp(c['source_time']-5,timezone.utc).isoformat()}]
+        with patch.object(ai.httpx,'Client') as client,patch.object(ai.experience,'feedback',return_value={'cases':[]}):
+            client.return_value.__enter__.return_value.post.return_value.json.return_value={
+                'message':{'content':json.dumps({'expected_total':39,'risks':[]})}}
+            ai.request(c)
+            sent=json.loads(client.return_value.__enter__.return_value.post.call_args.kwargs['json']['messages'][1]['content'])
+            self.assertEqual(sent['statistics']['metrics'],['turnovers'])
+            self.assertEqual(sent['statistics']['rows'][0],[0,0,1,2])
+            self.assertEqual(sent['recent_snapshots']['rows'][0][-1],-5)

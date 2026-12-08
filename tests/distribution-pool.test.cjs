@@ -31,6 +31,15 @@ const two=core.combineQuarterDistributions({posterior:base,possessionProjection:
 assert.equal(two.ensemble.components.length,2);
 assert.ok(two.ensemble.components.every(c=>c.weight===.5),'missing history redistributes weight across remaining models');
 assert.ok(Math.abs(two.projection-(15+100)/2)<1e-8);
+const learned={status:'shadow',quality_gate:'passed',center:30,residual_sample:[-1,0,1],
+ state:{current:10,period_elapsed:300,remaining:300}};
+const four=core.combineQuarterDistributions({posterior:base,historyPosterior:history,possessionProjection:100,
+ learned,snapshotTimeMs:1000,learnedSnapshotTimeMs:1000,lines});
+assert.equal(four.ensemble.components.length,4);
+assert.ok(four.ensemble.components.every(c=>c.weight===.25));
+assert.ok(Math.abs(four.projection-(15+100+100+30)/4)<1e-8);
+const staleLearned=core.combineQuarterDistributions({posterior:base,learned,snapshotTimeMs:1000,learnedSnapshotTimeMs:999,lines});
+assert.equal(staleLearned.ensemble.components.length,1);
 const regime=core.combineQuarterDistributions({posterior:base,historyPosterior:history,lines,
  regime:{available:true,candidate:true,recentRate:3,previousRate:1}});
 assert.equal(regime.ensemble.components.find(c=>c.family==='tempo').weight,.5,'trajectory scenarios cannot outvote another family');

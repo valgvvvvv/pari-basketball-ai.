@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch, AsyncMock, Mock
 
 import local_ai as ai
 import signal_lifecycle as life
@@ -31,6 +31,20 @@ class TelegramAITests(unittest.TestCase):
             text=signals.message_for(self.card)
             self.assertIn('🤖 ИИ: ожидает анализа',text)
             inference.assert_not_called()
+
+    def test_finished_inference_attaches_to_original_message_and_wakes_editor(self):
+        text=signals.message_for(self.card);life.register(self.card,321,text,self.now-2)
+        answer={**self.answer,'line':39.5,'outlook':'under'}
+        loop=Mock();loop.is_closed.return_value=False
+        with patch.object(signals,'_RESULT_LOOP',loop):
+            self.assertEqual(signals.publish_ai_followup('event',answer),1)
+            loop.call_soon_threadsafe.assert_called_once()
+        row=life.rows()[0]
+        self.assertEqual(row['message_id'],321)
+        self.assertEqual(row['payload']['original_text'],text)
+        self.assertEqual(row['payload']['ai_followup']['line'],40.5)
+        self.assertEqual(row['payload']['ai_followup']['original_line'],39.5)
+        self.assertIn('ориентир сопоставлен с линией сигнала',life.group_text([row]))
 
     def test_followup_preserves_original_entry_and_edits_same_message(self):
         original=signals.message_for(self.card)

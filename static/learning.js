@@ -17,7 +17,7 @@
         const label=periodReady?(Number(event.period_count)===2?'Тайм ':'Q')+event.period:'Матч без ОТ';
         const n=f.ensemble?.components?.length||1;
         return '<span class="live-match-meta combined-card-direction">Общая модель · '+esc(label)+' · ориентир '+
-          f.projection.toFixed(1)+' оч. · компонентов '+n+'/3 · нет совместимой линии для процента ТБ/ТМ · эксперимент</span>';
+          f.projection.toFixed(1)+' оч. · числовых моделей '+n+' · нет совместимой линии для процента ТБ/ТМ · эксперимент</span>';
       }
       return '<span class="live-match-meta forecast-pending combined-card-direction">Общая модель: '+
         esc(quarter?.reason||match?.reason||'ожидает числового расчёта')+'</span>';
@@ -27,7 +27,7 @@
     const caveat=(s.reasonCodes||[]).includes('suspended')?' · рынок приостановлен':
       (s.reasonCodes||[]).some(c=>['rules','prices','quote'].includes(c))?' · линия не подтверждена':'';
     return '<span class="research-signal combined-card-direction">Общая модель · '+esc(target+' · '+s.direction+' '+s.line)+
-      ' · '+(s.probability*100).toFixed(1)+'% · компонентов '+count+'/3'+
+      ' · '+(s.probability*100).toFixed(1)+'% · числовых моделей '+count+
       (count===1?' · одна доступная модель':'')+esc(caveat)+' · эксперимент</span>';
   }
   const aiReasons={format_unconfirmed_or_overtime:'не подтверждён формат или идёт овертайм',timer_unverified:'не подтверждён смысл таймера',
@@ -36,8 +36,13 @@
     period_score_conflict:'расходятся общий счёт и периоды',period_score_missing:'не подтверждён счёт текущего периода'};
   function cardSummary(ev){
     const r=ev.local_ai_review;
-    if(!r)return ev.local_ai_state==='disabled'?'':'<span class="live-match-meta forecast-pending ai-card-direction">ИИ: '+
-      (ev.local_ai_state==='pending'?'ожидает анализа':esc(aiReasons[ev.local_ai_reason]||'недостаточно подтверждённых данных'))+'</span>';
+    if(!r){
+      const q=ev.local_ai_queue||{};
+      const label=q.state==='analyzing'?'рассчитывает · '+Math.round(q.processing_seconds||0)+' с':
+        q.state==='queued'?'очередь №'+q.position+' · ожидание '+Math.round(q.waiting_seconds||0)+' с':'ожидает анализа';
+      return ev.local_ai_state==='disabled'?'':'<span class="live-match-meta forecast-pending ai-card-direction">ИИ: '+
+        (ev.local_ai_state==='pending'?esc(label):esc(aiReasons[ev.local_ai_reason]||'недостаточно подтверждённых данных'))+'</span>';
+    }
     const age=Date.now()/1000-r.source_time;
     const stale=r.stale===true||!finite(r.source_time)||age<0||age>90||Number(r.period)!==Number(ev.period)||
       !Array.isArray(r.score)||!Array.isArray(ev.score)||r.score.length!==2||ev.score.length!==2||r.score.some((v,i)=>Number(v)!==Number(ev.score[i]));
@@ -51,7 +56,10 @@
   }
   function localReviewHtml(d){
     if(d.status==='insufficient_data')return '<p>ИИ: '+esc(aiReasons[d.reason]||'ожидает подтверждённых часов, формата и счёта периода')+'. Отсутствие линии само по себе анализ не блокирует.</p>';
-    if(d.status==='pending')return '<p>Ожидает фонового анализа · '+esc(d.service?.model||'локальная модель')+'. Матчи и Telegram обновляются независимо.</p>'+
+    if(d.status==='pending')return '<p>Ожидает фонового анализа · '+esc(d.service?.model||'локальная модель')+'. '+
+      (d.queue?.state==='analyzing'?'Расчёт идёт '+Math.round(d.queue.processing_seconds||0)+' с. ':
+       d.queue?.position?'Очередь №'+d.queue.position+', ожидание '+Math.round(d.queue.waiting_seconds||0)+' с. ':'')+
+      'Матчи и Telegram обновляются независимо.</p>'+
       (d.service?.error?'<p>Модель временно недоступна: '+esc(d.service.error)+'. Основной расчёт работает.</p>':'');
     const side={over:'ТБ',under:'ТМ',unclear:'нет определённого направления'}[d.outlook]||'нет направления';
     return '<div class="forecast-main"><b>'+esc(d.model)+' · исследовательский вывод</b>'+

@@ -297,13 +297,19 @@ def observe(events):
 def save_ai_followup(row,event):
     """Append one explicitly later LLM answer; never rewrite entry or settled history."""
     p=row['payload'];s=p['signal'];r=event.get('local_ai_review')or{}
-    if (row.get('result') or p.get('ai_followup') or (p.get('ai_at_send')or{}).get('status')!='pending' or
+    original=p.get('ai_at_send')or{}
+    needs_answer=original.get('status')=='pending' or (original.get('status')=='shadow' and
+        (original.get('stale') or original.get('outlook')not in ('over','under')))
+    if (row.get('result') or p.get('ai_followup') or not needs_answer or
             s.get('target') not in ('quarter','half') or event.get('period')!=s.get('period') or
             r.get('status')!='shadow' or r.get('period')!=s.get('period')):return False
     source=r.get('source_time');generated=r.get('generated_at');remaining=r.get('remaining_seconds')
     if (not all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in (source,generated,remaining)) or
             remaining<=0 or not -45<=source-row['sent_at']<=120 or
             not row['sent_at']<=generated<=row['sent_at']+180 or now_ts()-source>90):return False
+    import local_ai
+    r=local_ai.compare_to_signal(r,s)
+    if r.get('outlook')not in ('over','under'):return False
     updated={**p,'ai_followup':r}
     db=connect()
     try:

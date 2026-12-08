@@ -1,6 +1,19 @@
 import unittest
 
 import learning_service
+from unittest.mock import patch
+
+
+class PreparedSnapshotTests(unittest.TestCase):
+    def test_numeric_preparation_is_reused_and_failure_does_not_stop_baseline(self):
+        data={'checked_at_utc':'2026-12-08T10:00:00Z','events':[{'id':'one'}]}
+        with patch.object(learning_service,'predict',side_effect=[OSError('unavailable'),{'status':'shadow','center':40}]) as predict,\
+             patch.object(learning_service.agent_council,'evaluate',return_value={}):
+            learning_service.prepare_predictions(data,{})
+            self.assertEqual(data['events'][0]['learning']['match']['status'],'waiting')
+            learning_service.attach(data,{},False)
+            self.assertEqual(predict.call_count,2)
+            self.assertEqual(data['events'][0]['learning']['period']['center'],40)
 
 
 class FormatFallbackTests(unittest.TestCase):

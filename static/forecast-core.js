@@ -185,6 +185,19 @@
         dispersion:'shared_baseline_shape_not_fitted'});
       else excluded.push('possessions_invalid_distribution');
     }else excluded.push('possessions_unavailable');
+    const learned=input.learned,s=learned?.state;
+    if(learned?.status==='shadow'&&learned.quality_gate==='passed'&&Number.isFinite(learned.center)&&
+       Number.isFinite(input.snapshotTimeMs)&&input.snapshotTimeMs===input.learnedSnapshotTimeMs&&
+       s?.current===base.current&&s.period_elapsed===base.elapsedSeconds&&
+       s.remaining===base.remainingMinutes*60&&Array.isArray(learned.residual_sample)&&learned.residual_sample.length&&
+       learned.residual_sample.every(Number.isFinite)){
+      const outcomes=learned.residual_sample.map(r=>Math.max(0,Math.round(learned.center+r)-base.current));
+      if(Math.max(...outcomes)<20000){
+        const empirical=Array(Math.max(...outcomes)+1).fill(0);
+        for(const n of outcomes)empirical[n]+=1/outcomes.length;
+        families.push({family:'learned',label:'Обученная модель',pmf:empirical,dispersion:'held_out_residuals'});
+      }else excluded.push('learned_out_of_range');
+    }else excluded.push('learned_unavailable_or_different_snapshot');
     const pmf=pool(families.map(f=>f.pmf)),mass=pmf.reduce((a,b)=>a+b,0);
     if(!Number.isFinite(mass)||Math.abs(mass-1)>1e-8)return null;
     let cumulative=0;const cdf=pmf.map(p=>(cumulative+=p));

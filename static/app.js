@@ -1551,7 +1551,7 @@ function combinedForecastReviewHtml(ev,matchForecast,quarterForecast){
       (forecast?.posterior?.priorQuarterCount===0?' Первая четверть: отдельного ориентира прошлых периодов нет; ранний всплеск или провал может искажать прогноз.':'')+
       (market.includesOvertime===true?' Модель без ОТ несовместима с этой линией с ОТ.':'')+'</p>');
   }
-  return '<div class="forecast-main"><b>Совместная проверка общего анализа</b>'+sections.join('')+'<p>Общий процент согласия не рассчитывается: модели используют пересекающиеся данные.</p></div>';
+  return '<div class="forecast-main"><b>Совместная проверка общего анализа</b>'+sections.join('')+'<p>Общий процент рассчитывается из смеси доступных распределений. Голоса агентов и количество зависимых инструментов его не повышают; веса экспериментальные.</p></div>';
 }
 function unifiedToolsPanelHtml(ev,matchData,quarterData,matchForecast,quarterForecast,matchMarketLines=[]){
   const m=matchForecast?.ready&&matchForecast.kind!=="market_reference"?matchForecast.estimate:null,q=quarterForecast?.ready?quarterForecast:null;
@@ -1570,8 +1570,10 @@ function unifiedToolsPanelHtml(ev,matchData,quarterData,matchForecast,quarterFor
     {id:"monte-carlo",name:"Монте‑Карло",role:"способ симуляции распределения",mv:md?{distribution:true}:null,qv:qd?.simulations>0?{distribution:true}:null,status:"симулятор, не отдельная модель"},
     {id:"scenario-ensemble",name:"Ансамбль сценариев",role:"взвешенная смесь сценариев; не независимый голос",mv:md?.scenarios?.length?{distribution:true}:null,qv:null,status:"экспериментальный · не калиброван"},
     {id:"dynamic-tempo",name:"Динамика темпа / концовки",role:"зависимая эвристическая оценка",mv:find(matchData,"Динамический темп")||find(matchData,"Модель концовки"),qv:find(quarterData,"Динамика четверти"),status:"эвристика"},
-    {id:"possessions",name:"Модель владений",role:"будущий объём бросков × сглаженная реализация; эксперимент",mv:find(matchData,"Модель владений"),qv:null,status:m?.possession_model?.reason||"нет владений"},
-    {id:"gamma-poisson",name:"Gamma‑Poisson",role:"апостериорное распределение темпа четверти",mv:null,qv:q?.posterior?.ready?{distribution:true}:null,status:q?.posterior?.ready?"активна для Qn":"нет данных для распределения Qn"},
+    {id:"possessions",name:"Модель владений",role:"будущий объём бросков × сглаженная реализация; компонент смеси",mv:find(matchData,"Модель владений"),qv:Number.isFinite(q?.possession_projection)?{projection:q.possession_projection}:null,status:Number.isFinite(q?.possession_projection)?"рассчитан остаток четверти":m?.possession_model?.reason||"нет полных попыток, потерь и подборов в нападении"},
+    {id:"gamma-poisson",name:"Gamma‑Poisson",role:"базовое распределение темпа; компонент, не второй голос",mv:null,qv:q?.posterior?.ready?{distribution:true,sourceDistribution:q.base_model}:null,status:q?.posterior?.ready?"активна для Qn":"нет данных для распределения Qn"},
+    {id:"team-history",name:"История команд",role:"совместимые прошлые игры; числовой компонент смеси",mv:null,qv:q?.history_model?.ready?{distribution:true,sourceDistribution:q.history_model,projection:q.history_model.projection}:null,status:q?.history_model?.reason||"рассчитано"},
+    {id:"trained",name:"Обученная модель",role:"проверенный по времени числовой кандидат; компонент смеси",mv:ev.learning?.match?.status==='shadow'?{projection:ev.learning.match.center}:null,qv:ev.learning?.period?.status==='shadow'?{projection:ev.learning.period.center}:null,status:ev.learning?.period?.reason||"ожидает совместимого входа"},
     {id:"kalman",name:"Фильтр Калмана",role:"сглаживание скрытого темпа",mv:null,qv:null,status:"отключён · нет проверенной реализации"},
     {id:"smooth-game",name:"Smooth Game",role:"диагностика траектории, не прогноз",mv:matchData?.anomaly||null,qv:null,status:matchData?.anomaly?"диагностика":"нет истории завершённых четвертей"},
     {id:"bayesian-legacy",name:"Прежняя Байесовская",role:"исключена после проверки",mv:null,qv:null,status:"исключена · смешивала несовместимые цели"},
@@ -1584,7 +1586,7 @@ function unifiedToolsPanelHtml(ev,matchData,quarterData,matchForecast,quarterFor
   for(const t of reg){
     const mv=t.mv,qv=t.qv;
     t.match=t.id==="smooth-game"?(matchData?.anomaly?"диагностика; прогноза нет":"недостаточно истории"):mv?(mv.distribution?prob(md,ml,m?.projection,mln):numeric(mv.projection,mln)):(t.id==="gamma-poisson"?"не поддерживает цель матча":"не выдаёт отдельный прогноз");
-    t.quarter=t.id==="smooth-game"?"не поддерживает цель четверти":qv?(qv.distribution?prob(qd,ql,q?.projection,qln):numeric(qv.projection,qln)):(t.id==="possessions"?"не поддерживает цель четверти":"не выдаёт отдельный прогноз");
+    t.quarter=t.id==="smooth-game"?"не поддерживает цель четверти":qv?(qv.distribution?prob(qv.sourceDistribution||qd,pick(qv.sourceDistribution||qd,marketQ,qv.projection??q?.projection),qv.projection??q?.projection,qln):numeric(qv.projection,qln)):"не выдаёт отдельный прогноз";
     if(t.id==="smooth-game"&&matchData?.anomaly)t.status=(matchData.anomaly.smooth?"ровная траектория":"неровная траектория")+" · CV "+matchData.anomaly.cv+"%";
     (mv||qv?active:inactive).push(t);
   }
@@ -1807,6 +1809,7 @@ function automaticQuarterForecast(ev,matchForecast=null) {
   const baselineModel={...poisson,projection};
   const combined=window.PARIForecastCore.combineQuarterDistributions({posterior,lines:quarterLines,
     historyPosterior:historyModel.ready?historyModel.posterior:null,possessionProjection:possessionQuarterProjection,
+    learned:ev.learning?.period,snapshotTimeMs:Date.parse(ev.feed_checked_at_utc||''),learnedSnapshotTimeMs:Date.parse(ev.learning_snapshot_at_utc||''),
     regime:scoringRegime(ev)});
   if(combined?.ensemble.active){poisson=combined;projection=combined.projection;source=combined.method;}
   // In Q4, the regulation match and current quarter have exactly the same
@@ -1819,6 +1822,7 @@ function automaticQuarterForecast(ev,matchForecast=null) {
       const matchLines=(matchEstimate.poisson?.probabilities||[]).map(r=>({...r,line:r.line-offset}));
       const matchCombined=window.PARIForecastCore.combineQuarterDistributions({posterior,lines:matchLines,
         historyPosterior:historyModel.ready?historyModel.posterior:null,possessionProjection:possessionQuarterProjection,
+        learned:ev.learning?.period,snapshotTimeMs:Date.parse(ev.feed_checked_at_utc||''),learnedSnapshotTimeMs:Date.parse(ev.learning_snapshot_at_utc||''),
         regime:scoringRegime(ev)});
       if(matchCombined){
         if(!matchEstimate.base_model)matchEstimate.base_model={projection:matchEstimate.projection,poisson:matchEstimate.poisson};

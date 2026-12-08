@@ -16,10 +16,10 @@ assert.ok(html.includes('42.1')&&html.includes('ТБ')&&html.includes('Оцен�
 assert.ok(!html.includes('<script>')&&!html.includes('<img>'));
 assert.ok(html.includes('Не меняет основной процент'));
 const combined={target:'quarter',period:2,line:40.5,direction:'ТМ',probability:.68,calculationAvailable:true,reasonCodes:[]};
-for(const n of [1,2,3]){
+for(const n of [1,2,3,4]){
  const text=combinedCardSummary([{...combined,ensemble:{components:Array.from({length:n},()=>({}))}}],ev);
  assert.ok(text.includes('Общая модель · Q2 · ТМ 40.5 · 68.0%'));
- assert.ok(text.includes('компонентов '+n+'/3'));
+ assert.ok(text.includes('числовых моделей '+n));
 }
 assert.ok(combinedCardSummary([{...combined,reasonCodes:['rules']}],ev).includes('линия не подтверждена'));
 assert.ok(combinedCardSummary([{...combined,reasonCodes:['suspended']}],ev).includes('рынок приостановлен'));

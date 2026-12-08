@@ -20,7 +20,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-08-observations-v16',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-08-priority-ai-v17',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -29,6 +29,30 @@ PENDING = {}
 RETRY_AT = {}
 WAKE = asyncio.Event()
 RESULT_LOCK = asyncio.Lock()
+_RESULT_LOOP = None
+
+
+def publish_ai_followup(identity,record):
+    """Called by the inference thread: attach promptly and wake the editor safely."""
+    changed=0
+    db=lifecycle.connect()
+    try:
+        rows=db.execute("SELECT id,message_id,sent_at,payload,result,edited_hash FROM messages WHERE result IS NULL AND sent_at>=? AND json_extract(payload,'$.event')=?",
+            (time.time()-180,str(identity))).fetchall()
+    finally:db.close()
+    for r in rows:
+        row=dict(zip(('id','message_id','sent_at','payload','result','edited_hash'),r))
+        row['payload']=json.loads(row['payload'])
+        changed+=bool(lifecycle.save_ai_followup(row,{'period':record.get('period'),'local_ai_review':record}))
+    if changed and _RESULT_LOOP is not None and not _RESULT_LOOP.is_closed():
+        _RESULT_LOOP.call_soon_threadsafe(RESULT_WAKE.set)
+    return changed
+
+
+def waiting_for_ai(records,key):
+    return any(key_for(r['payload'])==key and not r.get('result') and not r['payload'].get('ai_followup') and
+        ((r['payload'].get('ai_at_send')or{}).get('status')=='pending' or
+         (r['payload'].get('ai_at_send')or{}).get('stale')) for r in records)
 FINAL_CHECK_LOCK = asyncio.Lock()
 REPORT_LOCK = asyncio.Lock()
 RESULT_WAKE = asyncio.Event()
@@ -447,6 +471,7 @@ async def deliver(cards, current_only=False):
                         continue
                 if db.execute('SELECT 1 FROM sent WHERE key=?', (key,)).fetchone():
                     decision['state'] = 'already_sent'
+                    if not waiting_for_ai(records,key):local_ai.clear_signal_priority(card['event'])
                     if PENDING.get(key) is card:
                         PENDING.pop(key, None)
                     continue
@@ -471,6 +496,7 @@ async def deliver(cards, current_only=False):
                 # Checkpoint receipts survive a reset of the delivery dedupe DB.
                 if any(key_for({**r['payload']}) == key for r in records):
                     decision['state'] = 'already_sent'
+                    if not waiting_for_ai(records,key):local_ai.clear_signal_priority(card['event'])
                     if PENDING.get(key) is card:
                         PENDING.pop(key, None)
                     continue
@@ -513,6 +539,7 @@ async def deliver(cards, current_only=False):
                 db.execute('INSERT OR IGNORE INTO sent VALUES (?,?)', (key, time.time()))
                 put(db, 'exposure:' + exposure_key(card), '1')
                 STATUS['sent'] += 1
+                if card['ai_at_send'].get('outlook') in ('over','under'):local_ai.clear_signal_priority(card['event'])
                 decision['state'] = 'sent'
                 STATUS['last_sent_at_utc'] = datetime.now(timezone.utc).isoformat()
                 STATUS['last_delivery_queue_seconds'] = round(max(0, sent_at-card.get('queued_at', sent_at)), 3)
@@ -574,6 +601,13 @@ async def process(data, history, publish=True):
     STATUS['previous_results_checked_at_utc'] = datetime.now(timezone.utc).isoformat()
     RESULT_WAKE.set()
     lifecycle_finished = time.perf_counter()
+    import learning_service
+    await asyncio.to_thread(learning_service.prepare_predictions,snapshot,history)
+    prepared={str(e.get('id')):e for e in snapshot.get('events',[])}
+    for event in data.get('events',[]):
+        e=prepared.get(str(event.get('id')),{});
+        for key in ('learning','learning_snapshot_at_utc'):
+            if key in e:event[key]=deepcopy(e[key])
     result = await asyncio.to_thread(server_detector.calculate, snapshot)
     detector_finished = time.perf_counter()
     import forecast_journal
@@ -697,6 +731,7 @@ def queue_notifications(data, result=None):
     PENDING.clear()
     queued_at = time.time()
     PENDING.update({key_for(card): {**card, 'queued_at': queued_at} for card in notifications})
+    for card in notifications:local_ai.prioritize_signal(card)
     for key in list(RETRY_AT):
         if key not in PENDING:
             RETRY_AT.pop(key, None)
@@ -855,6 +890,8 @@ async def daily_report_once(now=None):
 
 
 async def daily_report_loop():
+    global _RESULT_LOOP
+    _RESULT_LOOP=asyncio.get_running_loop()
     # Separate from live collection. The existing GitHub job restores this
     # checkpoint and wakes the free service, including a dedicated 20:00 UTC run.
     try:

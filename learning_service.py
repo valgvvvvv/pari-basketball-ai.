@@ -294,11 +294,28 @@ def observe(event, checked, predictions, councils=None):
         db.close()
 
 
+def prepare_predictions(data, histories):
+    """Numeric challengers for this exact snapshot, before the shared detector."""
+    checked=data.get('checked_at_utc')
+    for event in data.get('events')or[]:
+        e={**event,'recent_snapshots':histories.get(str(event.get('id')),[])}
+        predictions={}
+        for target in ('match','period'):
+            try:predictions[target]=predict(e,target,checked)
+            except Exception as exc:predictions[target]={'status':'waiting','target':target,'calibrated':False,
+                'priority':False,'reason':'Ошибка дополнительной модели: '+type(exc).__name__}
+        event['learning']=predictions
+        event['learning_snapshot_at_utc']=checked
+
+
 def attach(data, histories, persist=True):
     for event in data.get('events') or []:
         try:
             e = {**event, 'recent_snapshots': histories.get(str(event.get('id')), [])}
-            predictions = {t: predict(e, t, data.get('checked_at_utc')) for t in ('match', 'period')}
+            if event.get('learning_snapshot_at_utc')==data.get('checked_at_utc') and set(event.get('learning')or{})=={'match','period'}:
+                predictions={t:dict(event['learning'][t]) for t in ('match','period')}
+                for t,p in predictions.items():p['baseline_center']=(event.get('learning_baselines')or{}).get(t)
+            else:predictions = {t: predict(e, t, data.get('checked_at_utc')) for t in ('match', 'period')}
             councils = {}
             for target in ('match', 'period'):
                 try:
