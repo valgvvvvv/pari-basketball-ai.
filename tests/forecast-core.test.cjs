@@ -199,7 +199,7 @@ assert.equal(JSON.parse(historyStore.get('pari-analysis-history-v1')).length,1,'
 historySandbox.saveAnalysisHistory({...historyEvent,feed_checked_at_utc:'2026-12-02T10:00:05Z'},[10,9],1,'05:00',null,null);
 assert.equal(JSON.parse(historyStore.get('pari-analysis-history-v1')).length,2,'a new source observation remains append-only even with the same score');
 assert.ok(appSource.includes('forecastStatus:estimate||quarter?.ready?"calculated":"not_available"'), "history must distinguish snapshot from forecast availability");
-assert.ok(htmlSource.includes("20261208-fast-ai-v38"), "readiness fix must bump frontend cache");
+assert.ok(htmlSource.includes("20261208-fast-ai-v38b"), "readiness fix must bump frontend cache");
 assert.ok(!htmlSource.includes('id="archive"')&&!htmlSource.includes('id="history"'), 'removed archive panels must stay absent');
 assert.ok(archivePublisherSource.startsWith("import hashlib"), "permanent archive publisher must import hashlib before calculating checksums");
 assert.ok(archiveCollectorSource.includes("contract.snapshot_id = row.snapshot_id") && archiveCollectorSource.includes("contract.contract_id = crypto.createHash"), "all prediction blocks from one source update must share snapshot_id; target identity uses contract_id");
@@ -208,7 +208,7 @@ assert.ok(!archiveCollectorSource.includes("window.automaticForecast") && archiv
 assert.ok(archiveCollectorSource.includes("result.source_checked_at_utc || row.captured_at_utc") && archiveCollectorSource.includes("String(row.score || \"\"),"), "archive snapshot IDs must use the same source timestamp, score, period and clock key as the UI");
 assert.ok(archiveCollectorSource.includes("source_event_snapshot: JSON.parse(JSON.stringify(rawEvent))") && archiveCollectorSource.includes("model_versions:"), "archive must preserve immutable raw source event and method versions separately from forecasts");
 assert.ok(appSource.includes("Применимо: ") && appSource.includes("рассчитано сейчас:"), "registry must show factual tool counts");
-assert.ok(htmlSource.includes("20261208-fast-ai-v38"), "frontend cache must be bumped after display fixes");
+assert.ok(htmlSource.includes("20261208-fast-ai-v38b"), "frontend cache must be bumped after display fixes");
 assert.ok(appSource.includes("Историческая проверка прежних ориентиров") && appSource.includes("описательный разбор старой выборки"), "historical signal outcomes must be shown with a non-validation warning");
 assert.ok(!appSource.includes("Сценарные оценки "), "research cards must not present uncalibrated scenario percentages as confidence");
 assert.ok(appSource.includes("const qLines=") && !appSource.includes("qLines+="), "quarter forecast text must be immutable after declaration");
@@ -370,7 +370,7 @@ assert.equal(mcResult.momentum,20);
 assert.equal(mcResult.research_scheme,true);
 assert.ok(htmlSource.indexOf("forecast-core.js") < htmlSource.indexOf("app.js"),
   "the tested forecast core must load before the UI code");
-assert.ok(htmlSource.includes("20261208-fast-ai-v38"), "forecast core cache must be refreshed with model changes");
+assert.ok(htmlSource.includes("20261208-fast-ai-v38b"), "forecast core cache must be refreshed with model changes");
 assert.ok(appSource.includes("market.prices.push"), "quarter market prices must preserve both factor IDs");
 assert.ok(appSource.includes('outcomeStatus:"unresolved"'), "unconfirmed history outcomes must not be shown as settled");
 assert.ok(appSource.includes('overtime_policy:"not_included_market_rule_unverified"'), "regulation-only forecasts must not imply overtime inclusion");
