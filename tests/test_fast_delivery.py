@@ -107,12 +107,14 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_new_quarter_sends_new_push_but_same_quarter_quote_edits(self):
         signals.say.side_effect=[{'message_id':42},{'message_id':43}]
-        with patch.object(signals,'telegram',AsyncMock()) as edit:
+        with patch.object(signals,'telegram',AsyncMock()) as edit,\
+             patch.object(signals.local_ai,'for_signal',wraps=signals.local_ai.for_signal) as ai_review:
             await signals.deliver([self.card])
             quote={**self.card,'forecast_id':'quote','signal':{**self.card['signal'],'line':41.5}}
             await signals.deliver([quote])
             next_quarter={**self.card,'forecast_id':'next-quarter','signal':{**self.card['signal'],'period':3}}
             await signals.deliver([next_quarter])
+            self.assertEqual([call.kwargs['prioritize'] for call in ai_review.call_args_list],[True,False,True])
         self.assertEqual(signals.say.await_count,2)
         edit.assert_awaited_once()
         receipts=signals.lifecycle.rows()

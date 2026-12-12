@@ -11,6 +11,7 @@ import signal_lifecycle as life
 _CACHE = {}
 _PRIMARY = {}
 _CURSOR = 0
+_RECHECK_CURSOR = 0
 _SSIS_FINAL = {}
 
 
@@ -208,8 +209,25 @@ def final_evidence(row, result, primary):
             'observed_at': primary.get('feed_checked_at_utc')}
 
 
+def select_result_events(records,batch_ids,limit=12):
+    global _CURSOR,_RECHECK_CURSOR
+    pending=list(dict.fromkeys(r['payload']['event'] for r in records if not r.get('result')))
+    reviews=list(dict.fromkeys(r['payload']['event'] for r in records if r['payload']['event'] not in pending))
+    priority=[i for i in pending if i in batch_ids][:min(4,limit)]
+    rest=[i for i in pending if i not in priority]
+    budget=max(len(priority),limit-min(2,len(reviews)))
+    start=_CURSOR%len(rest) if rest else 0
+    take=min(budget-len(priority),len(rest))
+    chosen=priority+(rest+rest)[start:start+take]
+    _CURSOR=(start+take)%len(rest) if rest else 0
+    start=_RECHECK_CURSOR%len(reviews) if reviews else 0
+    take=min(limit-len(chosen),len(reviews))
+    chosen+=(reviews+reviews)[start:start+take]
+    _RECHECK_CURSOR=(start+take)%len(reviews) if reviews else 0
+    return chosen
+
+
 async def check_finals():
-    global _CURSOR
     all_pending = [r for r in life.rows() if (not r.get('result') or
         r['result'].get('evidence', {}).get('basis') == 'primary_completed_period')]
     records = [r for r in all_pending if 0 <= life.now_ts()-r['sent_at'] < 30*86400]
@@ -219,21 +237,15 @@ async def check_finals():
     if not records:
         return diagnostics
     async with httpx.AsyncClient(timeout=6, follow_redirects=True) as client:
-        ids = list(dict.fromkeys(r['payload']['event'] for r in records))
         import signal_audit_buffer
         batch_ids=set(signal_audit_buffer.export_state()['events'])
-        priority=list(dict.fromkeys(r['payload']['event'] for r in records
-                      if r['payload']['event'] in batch_ids and not r.get('result')))
-        remaining_ids=[i for i in ids if i not in priority]
-        cursor=_CURSOR % len(remaining_ids) if remaining_ids else 0
-        count=min(max(0,12-len(priority)),len(remaining_ids))
-        chosen=priority[:12]+(remaining_ids+remaining_ids)[cursor:cursor+count]
+        chosen=select_result_events(records,batch_ids)
         chosen_ids = set(chosen)
         # Keep each pass bounded on the free 512 MiB instance. Expanding every
         # pending payload here used to restart Render before Telegram edits.
         records = [r for r in records if r['payload']['event'] in chosen_ids]
         diagnostics['queried_events'] = len(chosen)
-        _CURSOR = (cursor+count) % len(remaining_ids) if remaining_ids else 0
+        diagnostics['queried_pending_events']=len({r['payload']['event'] for r in records if not r.get('result')})
         semaphore = asyncio.Semaphore(4)
         async def load_primary(identity):
             if identity in _PRIMARY and time.monotonic()-_PRIMARY[identity][0] < 30:
@@ -252,6 +264,9 @@ async def check_finals():
         for identity in chosen:
             primary=life.evidence_for(identity) or {}
             link=primary.get('ssis_link')
+            if not link:
+                link=next(((r['payload'].get('entry_state')or{}).get('ssis_link') for r in records
+                    if r['payload']['event']==identity and (r['payload'].get('entry_state')or{}).get('ssis_link')),None)
             if not link:
                 snapshot=signal_audit_buffer.latest_snapshot(identity) or {}
                 history=snapshot.get('team_history') or {}

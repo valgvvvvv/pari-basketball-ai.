@@ -60,6 +60,8 @@ if not checkpoint.exists():
     raise SystemExit(3)
 with gzip.open(checkpoint,'rt',encoding='utf-8') as f:state=json.load(f)
 signal_lifecycle.import_state(state)
+server_signals.STATUS['restored_journal_receipts']=server_signals.restore_journal_receipts()
+server_signals.STATUS['saved_result_recovery']=signal_lifecycle.reconcile_saved_results()
 server_signals.STATUS['checkpoint_ready']=True
 server_signals.STATUS['local_mode']=True
 stop=threading.Event()

@@ -35,6 +35,37 @@ def event(period=3):
 
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_saved_later_period_replays_without_treating_stale_live_as_fresh(self):
+        self.save(card(identity='replay'))
+        historical=event();historical['feed_checked_at_utc']=datetime.fromtimestamp(life.now_ts()-600,timezone.utc).isoformat()
+        db=life.connect();db.execute('INSERT INTO evidence VALUES (?,?)',('42',life.pack(historical)));db.commit();db.close()
+        row=life.rows()[0]
+        self.assertIsNone(life.completed_period(row,historical))
+        result=life.reconcile_saved_results()
+        self.assertEqual(result['saved_completed_period'],1)
+        self.assertEqual(life.rows()[0]['result']['total'],38)
+
+    async def test_temporary_absence_of_history_never_erases_official_event_link(self):
+        linked=event();linked['team_history']={'source':'PARI-SSIS','event_iid':'known','teams':[{'participant_id':'a'},{'participant_id':'b'}]}
+        life.observe([linked]);linked.pop('team_history');life.observe([linked])
+        self.assertEqual(life.evidence_for('42')['ssis_link']['event_iid'],'known')
+
+    async def test_preliminary_category_survives_grouped_quote_and_result_updates(self):
+        first=card(identity='category-first');first['calculation_only']=True
+        text=signals.message_for(first)
+        life.register(first,901,text,life.now_ts()-60)
+        second=card(identity='category-second',line=45.5);second['calculation_only']=True
+        life.register(second,901,signals.message_for(second),life.now_ts()-30)
+        records=life.rows()
+        self.assertTrue(all(r['payload']['forecast_category']=='preliminary' for r in records))
+        records[0]['result']={'state':'won','total':40}
+        rendered=life.group_text(records)
+        self.assertTrue(rendered.startswith('🔔 Расчётное направление · предварительный ориентир'))
+        self.assertNotIn('экспериментальный прогноз',rendered)
+        # Legacy receipts without the new explicit field keep their entry type.
+        for r in records:r['payload'].pop('forecast_category')
+        self.assertTrue(life.group_text(records).startswith('🔔 Расчётное направление · предварительный ориентир'))
+
     async def asyncSetUp(self):
         self.path = ROOT/('test-lifecycle-'+uuid.uuid4().hex+'.sqlite3')
         self.env = patch.dict(os.environ, {'SIGNAL_LIFECYCLE_PATH': str(self.path),

@@ -10,6 +10,8 @@ import local_ai as ai
 
 class LocalAITests(unittest.TestCase):
     def setUp(self):
+        seen=patch.object(ai,'_SIGNAL_IDENTITIES',{})
+        seen.start();self.addCleanup(seen.stop)
         self.event={'id':'one','period':2,'period_count':4,'period_length_seconds':600,
             'period_remaining_seconds':300,'score':[30,35],'clock':'05:00','timer_semantics_verified':True}
         self.rows=[{'event_id':'one','decision':{'target':'quarter','period':2,'line':40.5,'pOver':.6,'pUnder':.4},
@@ -241,6 +243,36 @@ class LocalAITests(unittest.TestCase):
             ai.prioritize_signal({'event':'one','signal':{'period':2,'line':44.5}})
             self.assertEqual(ai._INPUTS['one']['line'],44.5)
             self.assertLess(ai.queue_rank(('one',c),time.time()),ai.queue_rank(('other',c),time.time()))
+
+    def test_quote_update_never_renews_signal_priority_or_replaces_entry_line(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai,'_INPUTS',{'one':c}),patch.object(ai,'_SIGNALLED',{}),\
+             patch.object(ai,'_SIGNAL_TARGETS',{}):
+            card={'event':'one','signal':{'target':'quarter','period':2,'line':44.5}}
+            self.assertTrue(ai.prioritize_signal(card))
+            priority=ai._SIGNALLED['one']
+            ai.clear_signal_priority('one')
+            self.assertFalse(ai.prioritize_signal({**card,'signal':{**card['signal'],'line':45.5,'direction':'under'}}))
+            self.assertNotIn('one',ai._SIGNALLED)
+            self.assertEqual(c['line'],44.5)
+            self.assertTrue(ai.prioritize_signal({**card,'signal':{**card['signal'],'period':3}}))
+            self.assertGreaterEqual(ai._SIGNALLED['one'],priority)
+
+    def test_regular_refresh_waits_two_minutes_but_new_signal_can_advance(self):
+        now=time.time();c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai,'_INPUTS',{'one':c}),patch.object(ai,'_RESULTS',{'one':{'period':2}}),\
+             patch.object(ai,'_ATTEMPTS',{'one':now-20}),patch.object(ai,'_SIGNALLED',{}),\
+             patch.object(ai,'_RETRY_AT',{}):
+            self.assertEqual(ai.eligible_queue(now),[])
+            ai._ATTEMPTS['one']=now-121
+            self.assertEqual([k for k,_ in ai.eligible_queue(now)],['one'])
+            ai._ATTEMPTS['one']=now-20;ai._SIGNALLED['one']=now
+            self.assertEqual([k for k,_ in ai.eligible_queue(now)],['one'])
+
+    def test_old_message_update_only_reads_cache(self):
+        with patch.object(ai,'prioritize_signal') as prioritize:
+            ai.for_signal({'event':'one','signal':{'period':2}},prioritize=False)
+            prioritize.assert_not_called()
 
     def test_compact_statistics_preserve_confirmed_zero_and_timeline_offsets(self):
         c=ai.make_context(self.event,self.rows,self.stamp)

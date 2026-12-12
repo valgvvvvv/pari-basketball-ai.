@@ -1,9 +1,21 @@
 import copy
 import unittest
+from unittest.mock import patch
+import signal_results
 from signal_results import ssis_final_evidence
 
 
 class OfficialFinalTests(unittest.TestCase):
+    def test_pending_results_precede_old_reviews_without_starving_corrections(self):
+        records=[{'payload':{'event':str(i)},'result':{'state':'won'}} for i in range(100)]
+        records+=[{'payload':{'event':'pending'+str(i)},'result':None} for i in range(15)]
+        with patch.object(signal_results,'_CURSOR',0),patch.object(signal_results,'_RECHECK_CURSOR',0):
+            first=signal_results.select_result_events(records,set())
+            second=signal_results.select_result_events(records,set())
+        self.assertEqual(len(first),12)
+        self.assertEqual(sum(i.startswith('pending') for i in first),10)
+        self.assertEqual(len(set(first+second)&{'pending'+str(i) for i in range(15)}),15)
+
     def setUp(self):
         self.row={'payload':{'event':'42','origin':{'start_time':100,'period_count':4},'signal':{'target':'quarter','period':2}}}
         self.primary={'id':'42','team1':'A','team2':'B','period':2,'period_count':4,'period_scores':[[28,8],[17,6]],'score':[45,14]}

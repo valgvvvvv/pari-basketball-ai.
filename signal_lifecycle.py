@@ -87,6 +87,23 @@ def origin(event):
     return {key: event.get(key) for key in keys if key in event}
 
 
+def forecast_category(payload):
+    """Immutable entry type; never infer confidence from a result or update."""
+    value=payload.get('forecast_category')
+    if value in ('preliminary','experimental','signal'):return value
+    heading=(payload.get('original_text')or'').split('\n')[0].casefold()
+    if 'предварительный ориентир' in heading:return 'preliminary'
+    if 'экспериментальный прогноз' in heading:return 'experimental'
+    if payload.get('calculation_only'):return 'preliminary'
+    if payload.get('experimental'):return 'experimental'
+    return 'signal'
+
+
+def category_heading(category):
+    return {'preliminary':'🔔 Расчётное направление · предварительный ориентир',
+        'experimental':'🔔 Сигнал · экспериментальный прогноз','signal':'🔔 Сигнал'}[category]
+
+
 def register(card, message_id, text, sent_at=None):
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
         raise ValueError('A Telegram message receipt is required')
@@ -97,6 +114,7 @@ def register(card, message_id, text, sent_at=None):
         raise ValueError('Invalid saved signal')
     payload = {'event': str(card['event']), 'teams': card['teams'], 'signal': s,
                'original_text': text, 'origin': card.get('origin', {}), 'update': bool(card.get('update'))}
+    payload['forecast_category']=forecast_category({**card,'original_text':text})
     for key in ('entry_state','delivery_review','ai_at_send'):
         if card.get(key) is not None:
             payload[key] = card[key]
@@ -138,14 +156,15 @@ def checked_pair(pair):
                 and math.isfinite(v) and 0 <= v <= 400 and float(v).is_integer() for v in pair))
 
 
-def completed_period(row, event):
+def completed_period(row, event, archived=False):
     """A later, coherent primary PARI snapshot confirms a previous period only."""
     p, s = row['payload'], row['payload']['signal']
     if s['target'] == 'match' or str(event.get('id')) != p['event']:
         return None
     try:
         observed = stamp(event.get('feed_checked_at_utc'))
-        if not 0 <= now_ts()-observed <= 90 or observed < row['sent_at']-5:
+        age=now_ts()-observed
+        if age<0 or (not archived and age>90) or observed < row['sent_at']-5:
             return None
     except (ValueError, TypeError):
         return None
@@ -167,6 +186,37 @@ def completed_period(row, event):
     return {'score': periods[number-1], 'source': 'PARI completed period in a later live snapshot',
             'source_url': 'https://pari-basketball-ai.onrender.com/api/pari/live',
             'observed_at': event.get('feed_checked_at_utc'), 'basis': 'primary_completed_period'}
+
+
+def reconcile_saved_results():
+    """Recover only exact event/target/period evidence; never infer a final."""
+    records=rows();known={};conflicts=set()
+    allowed={'primary_completed_period','primary_explicit_finished_protocol','final_protocol_corroborated_by_primary'}
+    for row in records:
+        result=row.get('result')or{};evidence=result.get('evidence')or{};s=row['payload']['signal']
+        if result.get('state')not in ('won','lost','push') or evidence.get('basis')not in allowed:continue
+        expected=result_for(row,evidence)
+        if not expected or any(expected[k]!=result.get(k) for k in ('state','total','score','target','period','line')):continue
+        key=(row['payload']['event'],s['target'],s.get('period'))
+        if key in known and known[key]['score']!=evidence['score']:conflicts.add(key)
+        known[key]=evidence
+    db=connect()
+    try:snapshots={i:json.loads(p) for i,p in db.execute('SELECT event_id,payload FROM evidence')}
+    finally:db.close()
+    report={'reused_confirmed':0,'saved_completed_period':0,'unresolved':0,'conflicting_targets':len(conflicts)}
+    for row in records:
+        if row.get('result'):continue
+        s=row['payload']['signal'];key=(row['payload']['event'],s['target'],s.get('period'))
+        if key in conflicts:report['unresolved']+=1;continue
+        evidence=known.get(key)
+        method='reused_confirmed'
+        if not evidence:
+            evidence=completed_period(row,snapshots.get(row['payload']['event'],{}),archived=True)
+            method='saved_completed_period'
+        result=result_for(row,evidence)
+        if result:save_result(row['id'],result);report[method]+=1
+        else:report['unresolved']+=1
+    return report
 
 
 def crossed_threshold(row, event):
@@ -272,6 +322,11 @@ def observe(events):
                 if history.get('source') == 'PARI-SSIS' and history.get('event_iid'):
                     snapshot['ssis_link'] = {'event_iid': history['event_iid'],
                         'participant_ids': [t.get('participant_id') for t in history.get('teams', [])]}
+                else:
+                    old=db.execute('SELECT payload FROM evidence WHERE event_id=?',(str(event['id']),)).fetchone()
+                    previous=json.loads(old[0]) if old else {}
+                    if all(previous.get(k)==snapshot.get(k) for k in ('team1','team2','start_time')) and previous.get('ssis_link'):
+                        snapshot['ssis_link']=previous['ssis_link']
                 db.execute('INSERT OR REPLACE INTO evidence VALUES (?,?)', (str(event['id']), pack(snapshot)))
         db.commit()
     finally:
@@ -369,7 +424,8 @@ def group_text(records):
     if len(records) == 1:
         return edited_text(records[0]) or with_ai_text(records[0],clean_text(records[0]['payload']['original_text']))
     first = records[0]['payload']
-    header = '🔔 Сигнал · экспериментальный прогноз\n' + first['teams']
+    entry_category=forecast_category(first)
+    header = category_heading(entry_category)+'\n'+first['teams']
     marks = {'won': '✅ ЗАШЁЛ', 'lost': '❌ НЕ ЗАШЁЛ', 'push': '↔️ ВОЗВРАТ',
              'disputed': '⚠️ Перепроверка', 'pending': '⏳'}
     lines = []
@@ -378,6 +434,8 @@ def group_text(records):
         target = 'Матч · основное время' if s['target'] == 'match' else ('Тайм ' if s['target'] == 'half' else 'Четверть Q')+str(s['period'])
         at = datetime.fromtimestamp(row['sent_at'], MSK).strftime('%H:%M')
         line = f"{at} · {target} · {s['direction']} {s['line']:g} · {marks[result.get('state', 'pending')]}"
+        if forecast_category(row['payload'])!=entry_category:
+            line+=' · тип: '+{'preliminary':'предварительный','experimental':'экспериментальный','signal':'сигнал'}[forecast_category(row['payload'])]
         if 'total' in result:
             label = 'уже' if result.get('evidence', {}).get('basis') == 'primary_threshold_crossed' else 'итог'
             line += f" · {label} {result['total']}"
@@ -567,6 +625,9 @@ def import_state(state):
                     incoming = dict(payload)
                     existing.pop('ai_followup', None)
                     incoming.pop('ai_followup', None)
+                    if forecast_category(existing)!=forecast_category(incoming):
+                        raise ValueError('Conflicting original category')
+                    existing.pop('forecast_category',None);incoming.pop('forecast_category',None)
                     if existing != incoming:
                         raise ValueError('Conflicting original decision')
                 if not old:

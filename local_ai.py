@@ -20,6 +20,7 @@ import local_ai_experience as experience
 MODEL = 'qwen3:4b'
 MAX_CONTEXT_AGE = 180
 FRESH_CONTEXT_AGE = 45
+EVENT_REFRESH_SECONDS = 120
 URL = 'http://127.0.0.1:11434'
 _LOCK = threading.RLock()
 _WAKE = threading.Event()
@@ -31,6 +32,7 @@ _ATTEMPTS = {}
 _SELECTED = ('', 0)
 _SIGNALLED = {}
 _SIGNAL_TARGETS = {}
+_SIGNAL_IDENTITIES = {}
 _BLOCKERS = {}
 _FINGERPRINTS = {}
 _EVENTS = []
@@ -229,6 +231,8 @@ def submit(data, result, histories=None):
         for key in list(_SIGNALLED):
             if key not in contexts or time.time()-_SIGNALLED[key]>180:
                 _SIGNALLED.pop(key,None);_SIGNAL_TARGETS.pop(key,None)
+        for key in list(_SIGNAL_IDENTITIES):
+            if key not in contexts:_SIGNAL_IDENTITIES.pop(key,None)
     _WAKE.set()
 
 
@@ -319,9 +323,13 @@ def queue_rank(item,now):
 
 
 def eligible_queue(now):
+    def due(key,context):
+        attempt=_ATTEMPTS.get(key,0)
+        first=(_RESULTS.get(key)or{}).get('period')!=context['period']
+        new_signal=_SIGNALLED.get(key,0)>attempt and now-_SIGNALLED.get(key,0)<180
+        return new_signal or now-attempt>=EVENT_REFRESH_SECONDS or (first and now-attempt>=15)
     eligible=[(k,c) for k,c in _INPUTS.items() if 0<=now-c['source_time']<=MAX_CONTEXT_AGE and c['remaining_seconds']>0 and
-        now>=_RETRY_AT.get(k,0) and now-_ATTEMPTS.get(k,0)>=15 and
-        (signature(c)!=_FINGERPRINTS.get(k) or now-_ATTEMPTS.get(k,0)>=120)]
+        now>=_RETRY_AT.get(k,0) and due(k,c)]
     return sorted(eligible,key=lambda item:(now-item[1]['source_time']>FRESH_CONTEXT_AGE,queue_rank(item,now)))
 
 
@@ -420,7 +428,7 @@ def attach(data):
 
 def status():
     with _LOCK:return {**_STATUS,'enabled':enabled(),'queued_events':len(_INPUTS),'cached_results':len(_RESULTS),
-        'affects_probabilities':False,'affects_telegram':False,'minimum_event_interval_seconds':15,'single_worker':True,
+        'affects_probabilities':False,'affects_telegram':False,'minimum_event_interval_seconds':EVENT_REFRESH_SECONDS,'single_worker':True,
         'input_blockers':dict(_BLOCKERS),'failure_reasons':dict(_FAILURES),
         'queue':{k:queue_info(k) for k in _INPUTS},'outcome_memory':experience.status()}
 
@@ -458,7 +466,12 @@ def review(identity):
 
 def prioritize_signal(card):
     identity=str(card['event']);s=card['signal'];now=time.time()
+    exposure=(s.get('target'),s.get('period'))
     with _LOCK:
+        # A changed quote/direction is still the same Telegram exposure.
+        # Do not renew urgency or replace its frozen entry line every poll.
+        if _SIGNAL_IDENTITIES.get(identity)==exposure:return False
+        _SIGNAL_IDENTITIES[identity]=exposure
         _SIGNALLED[identity]=now;_QUEUED_AT.setdefault(identity,now)
         _SIGNAL_TARGETS[identity]={'period':s.get('period'),'line':s.get('line'),'at':now,
             'pOver':s.get('pOver'),'pUnder':s.get('pUnder')}
@@ -467,6 +480,7 @@ def prioritize_signal(card):
             c['line']=s.get('line');c['base'].update(pOver=s.get('pOver'),pUnder=s.get('pUnder'))
             _FINGERPRINTS.pop(identity,None)
         _WAKE.set()
+        return True
 
 
 def clear_signal_priority(identity):
@@ -483,10 +497,10 @@ def compare_to_signal(result,signal):
     return r
 
 
-def for_signal(card):
+def for_signal(card,prioritize=True):
     """Fast cache read; never wait for inference before sending a signal."""
     identity=str(card['event']);signal=card['signal']
-    prioritize_signal(card)
+    if prioritize:prioritize_signal(card)
     with _LOCK:
         result=copy.deepcopy(_RESULTS.get(identity))
         context=_INPUTS.get(identity)

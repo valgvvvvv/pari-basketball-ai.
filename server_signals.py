@@ -20,7 +20,7 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-08-priority-ai-v17',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-08-new-signal-ai-v18',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -505,7 +505,7 @@ async def deliver(cards, current_only=False):
                 previous = [r for r in records if exposure_key(r['payload']) == exposure_key(card)]
                 root = min(previous, key=lambda r: r['sent_at']) if previous else None
                 card = {**card, 'update': bool(previous) or get(db, 'exposure:' + exposure_key(card)) == '1'}
-                card={**card,'ai_at_send':local_ai.for_signal(card)}
+                card={**card,'ai_at_send':local_ai.for_signal(card,prioritize=not card['update'])}
                 sent_at = time.time()
                 rendered = None
                 message_text = message_for(card)
@@ -693,6 +693,10 @@ def queue_notifications(data, result=None):
                     'feed_checked_at_utc','statistics_quality','statistics_source','external_statistics','period_statistics',
                     'timer_semantics_verified','timer_interpretation_status')}
         entry['checked_at_utc'] = data.get('checked_at_utc')
+        history=event.get('team_history')or{}
+        if history.get('source')=='PARI-SSIS' and history.get('event_iid'):
+            entry['ssis_link']={'event_iid':history['event_iid'],
+                'participant_ids':[t.get('participant_id') for t in history.get('teams',[])]}
         # Freeze the exact numerical decision alongside source facts. Later
         # audits must never reconstruct the entry forecast from a newer model.
         entry['forecast_decision'] = deepcopy(card['signal'])
@@ -731,7 +735,8 @@ def queue_notifications(data, result=None):
     PENDING.clear()
     queued_at = time.time()
     PENDING.update({key_for(card): {**card, 'queued_at': queued_at} for card in notifications})
-    for card in notifications:local_ai.prioritize_signal(card)
+    # Priority belongs to a genuinely new Telegram message, determined by
+    # durable exposure receipts in deliver(), not every refreshed quote here.
     for key in list(RETRY_AT):
         if key not in PENDING:
             RETRY_AT.pop(key, None)
