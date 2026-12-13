@@ -25,6 +25,15 @@ def fixture():
 
 
 class DetectorTests(unittest.TestCase):
+    def test_numeric_period_preview_reaches_ai_even_without_a_betting_line(self):
+        event=fixture();event['match_total_candidates']=[]
+        result=server_detector.calculate({'events':[event],'checked_at_utc':datetime.now(timezone.utc).isoformat()})
+        self.assertEqual(len(result['periodPreviews']),1)
+        preview=result['periodPreviews'][0]
+        self.assertEqual(preview['event_id'],event['id'])
+        self.assertEqual(preview['decision']['target'],'quarter')
+        self.assertGreater(preview['prediction']['center'],preview['prediction']['current'])
+
     def test_pure_calculation_does_not_require_icu_locale_formatting(self):
         from py_mini_racer import mini_racer
         data={'events':[fixture()],'checked_at_utc':datetime.now(timezone.utc).isoformat()}

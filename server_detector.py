@@ -15,7 +15,7 @@ globalThis.setInterval=()=>0;
 """
 CALCULATE = """
 function serverPriorityCards(data){
- const cards=[],errors=[],evaluations=[],researchCandidates=[],modelBlockers=[];
+ const cards=[],errors=[],evaluations=[],researchCandidates=[],modelBlockers=[],periodPreviews=[];
  const inputEvents=Array.isArray(data.events)?data.events:[];
  const seenEventIds=new Set();
  const coverage={eventsReceived:inputEvents.length,eventsProcessed:0,duplicateEvents:0,
@@ -86,6 +86,10 @@ function serverPriorityCards(data){
     signal:decision,expires:Date.parse(data.checked_at_utc)+90000,
     context:[ev.league||'',(findLiveScore(ev)||[]).join(':'),livePeriodLabel(ev),findLiveClock(ev)].join(' · ')});
   }
+  if(quarter.ready)periodPreviews.push({event_id:String(ev.id),
+    decision:{target:isTwentyMinuteHalves(ev)?'half':'quarter',period},
+    prediction:{current:quarter.current,center:quarter.projection,interval80:[quarter.low80,quarter.high80],
+      historyModel:quarter.history_model||null,ensemble:quarter.ensemble||null}});
   for(const decision of decisions){
    const forecast=decision.target==='match'?match.estimate:quarter;
    evaluations.push({event_id:String(ev.id),snapshot_id:ev.snapshot_id||data.checked_at_utc+':'+String(ev.id),
@@ -110,7 +114,7 @@ function serverPriorityCards(data){
  }
  return {cards:cards.sort((a,b)=>b.signal.probability-a.signal.probability||(a.event<b.event?-1:a.event>b.event?1:0)).slice(0,3),
   researchCandidates:researchCandidates.sort((a,b)=>b.signal.rankingProbability-a.signal.rankingProbability||(a.event<b.event?-1:a.event>b.event?1:0)),
-  coverage,
+  coverage,periodPreviews,
   diagnostics:{...PARIForecastCore.summarizeSignals(evaluations.map(x=>x.decision)),modelBlockers},evaluations,errors};
 }
 """

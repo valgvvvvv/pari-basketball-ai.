@@ -9,6 +9,12 @@ import local_ai as ai
 
 
 class LocalAITests(unittest.TestCase):
+    def test_no_market_preview_is_submitted_to_ai_with_its_numeric_forecast(self):
+        with patch.dict(os.environ,{'PARI_LOCAL_MODE':'1'}),patch.object(ai,'_INPUTS',{}):
+            ai.submit({'events':[self.event],'checked_at_utc':self.stamp},
+                      {'evaluations':[],'periodPreviews':self.rows})
+            self.assertEqual(ai._INPUTS['one']['base']['center'],42)
+
     def test_batch_selects_exact_scenarios_without_inventing_numeric_totals(self):
         c=ai.make_context(self.event,self.rows,self.stamp)
         c['ensemble']={'components':[{'family':'history','projection':39}]}

@@ -203,8 +203,13 @@ def submit(data, result, histories=None):
     contexts={};blockers={}
     for event in data.get('events',[])[:60]:
         row={**event,'recent_snapshots':(histories or {}).get(str(event.get('id')),event.get('recent_snapshots',[]))}
-        diagnostic={};context=make_context(row,result.get('evaluations',[]),data.get('checked_at_utc'),diagnostic)
-        if context:contexts[context['event_id']]=context
+        diagnostic={};context=make_context(row,result.get('evaluations',[])+result.get('periodPreviews',[]),data.get('checked_at_utc'),diagnostic)
+        if context:
+            try:signal_context(context)
+            except ValueError:
+                blockers[str(event.get('id'))]='no_verified_period_scenarios'
+                continue
+            contexts[context['event_id']]=context
         else:blockers[str(event.get('id'))]=diagnostic.get('reason','unknown')
     with _LOCK:
         changed_period={k for k,c in contexts.items() if k in _INPUTS and _INPUTS[k]['period']!=c['period']}

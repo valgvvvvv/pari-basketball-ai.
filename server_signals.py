@@ -252,12 +252,18 @@ def notification_cards(result):
     raw_calculations=result.get('calculationCandidates') or calculation_direction_cards(result)
     confirmed_keys={(str(c['event']),c['signal']['target'],c['signal']['period']) for c in confirmed}
     blocked_observations=0
+    observation_rejections={}
     for card in raw_calculations:
         s=card.get('signal')or{}
         key=(str(card.get('event')),s.get('target'),s.get('period'))
         if key in confirmed_keys:continue
-        if (not observation_enabled or s.get('target')!='quarter' or s.get('marketReady') is not True or not notification_policy_allows(card) or
-            set(s.get('reasonCodes')or[])&{'data','probabilities','rules','overtime','prices','quote','suspended'}):
+        failed=([] if observation_enabled else ['observations_disabled'])
+        if s.get('target')!='quarter':failed.append('quarter_only')
+        if s.get('marketReady') is not True:failed.append('market_not_ready')
+        if not notification_policy_allows(card):failed.append('outside_4m30_to_7m20_or_format')
+        failed+=sorted(set(s.get('reasonCodes')or[])&{'data','probabilities','rules','overtime','prices','quote','suspended'})
+        if failed:
+            for reason in failed:observation_rejections[reason]=observation_rejections.get(reason,0)+1
             blocked_observations+=1;continue
         observations.append({**card,'experimental':True,'calculation_only':True})
     STATUS['selection_diagnostics'] = {
@@ -272,6 +278,7 @@ def notification_cards(result):
         'incomplete_statistics_rejected':incomplete,
         'preliminary_delivery_enabled':observation_enabled,
         'calculation_observations_blocked':blocked_observations,
+        'calculation_observation_rejections':observation_rejections,
         'policy': 'quarter_4m30s_to_7m20s_only',
     }
     return confirmed+observations
