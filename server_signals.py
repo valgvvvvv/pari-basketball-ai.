@@ -22,7 +22,8 @@ STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempd
 INTERVAL_SECONDS = 5
 QUARTER_SIGNAL_START_SECONDS = 270
 QUARTER_SIGNAL_END_SECONDS = 440
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-13-fifo-scenario-ai-v19',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-13-ai-ack-v20',
+          'ai_delivery_tracking_started_at':time.time(),
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -63,6 +64,23 @@ _TELEGRAM_LOOP = None
 _TELEGRAM_RETRY_UNTIL = 0
 _TELEGRAM_TEXT_VERIFIED = set()
 _EDIT_RETRY_AT = {}
+
+
+def record_ai_ack(message_id, sent_at, review, acknowledged_at=None):
+    """Bounded runtime delivery evidence; generation time is not delivery time."""
+    if review.get('status')!='shadow' or review.get('outlook')not in ('over','under'):return
+    if sent_at<STATUS.get('ai_delivery_tracking_started_at',0):return
+    at=time.time() if acknowledged_at is None else acknowledged_at
+    samples=STATUS.setdefault('ai_delivery_acknowledgements',{})
+    key=str(message_id);sample=samples.setdefault(key,{'signal_sent_at':sent_at})
+    delay=round(max(0,at-sent_at),3)
+    sample.setdefault('first_answer_seconds',delay)
+    if not review.get('stale'):
+        sample.setdefault('first_fresh_answer_seconds',delay)
+        sample.setdefault('first_fresh_acknowledged_at',at)
+    sample.update(last_acknowledged_at=at,last_generated_at=review.get('generated_at'),
+                  last_inference_seconds=review.get('duration_seconds'),last_stale=bool(review.get('stale')))
+    while len(samples)>50:samples.pop(next(iter(samples)))
 
 
 class TelegramRetryAfter(RuntimeError):
@@ -576,7 +594,8 @@ async def deliver(cards, current_only=False):
                 db.execute('INSERT OR IGNORE INTO sent VALUES (?,?)', (key, time.time()))
                 put(db, 'exposure:' + exposure_key(card), '1')
                 STATUS['sent'] += 1
-                if card['ai_at_send'].get('outlook') in ('over','under'):local_ai.clear_signal_priority(card['event'])
+                if card['ai_at_send'].get('outlook') in ('over','under') and not card['ai_at_send'].get('stale'):
+                    local_ai.clear_signal_priority(card['event'])
                 decision['state'] = 'sent'
                 STATUS['last_sent_at_utc'] = datetime.now(timezone.utc).isoformat()
                 STATUS['last_delivery_queue_seconds'] = round(max(0, sent_at-card.get('queued_at', sent_at)), 3)
@@ -584,6 +603,7 @@ async def deliver(cards, current_only=False):
                 try:
                     lifecycle.register(card, result.get('message_id') if isinstance(result, dict) else None, message_text,
                                        result.get('date') if isinstance(result, dict) else None)
+                    record_ai_ack(result['message_id'],root['sent_at'] if root else result.get('date',sent_at),card['ai_at_send'])
                     records.append({
                         'id': card['forecast_id'],
                         'message_id': result.get('message_id') if isinstance(result, dict) else None,
@@ -899,6 +919,11 @@ async def results_once():
             STATUS.get('result_edit_failures',{}).pop(str(message_id),None)
             for row in group:
                 await asyncio.to_thread(lifecycle.mark_edited, row['id'], text)
+            reviewed=[r for r in group if any((r['payload'].get(k)or{}).get('outlook')in ('over','under')
+                                            for k in ('ai_followup','ai_at_send'))]
+            if reviewed:
+                payload=reviewed[-1]['payload']
+                record_ai_ack(message_id,min(r['sent_at'] for r in group),payload.get('ai_followup')or payload.get('ai_at_send')or{})
             _TELEGRAM_TEXT_VERIFIED.add(verification_key)
     if not edit_failed:
         STATUS.pop('result_edit_error', None)

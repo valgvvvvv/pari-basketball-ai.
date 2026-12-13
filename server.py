@@ -236,7 +236,7 @@ def health():
 @app.get('/api/version')
 def build_version():
     commit=os.environ.get('RENDER_GIT_COMMIT','')
-    return {'version':app.version, 'release':'20261213-scenario-ai-v43',
+    return {'version':app.version, 'release':'20261213-ai-delivery-v44',
             'commit':commit if re.fullmatch(r'[0-9a-f]{40}',commit) else None,
             'delivery_version':server_signals.STATUS['delivery_version']}
 
@@ -5339,12 +5339,14 @@ async def _refresh_live_snapshot():
                 # Calculate the challenger before delivery review, but persist its
                 # experimental history after the Telegram queue has been released.
                 await asyncio.to_thread(learning_service.attach, data, history['events'], False)
-                server_signals.queue_notifications(data, detector_result)
                 # Only enqueue compact inputs. Local inference never blocks LIVE/Telegram.
                 try:
                     local_ai.submit(data, detector_result, history['events'])
                 except Exception as exc:
                     emit_diagnostic('LOCAL_AI_INPUT_ERROR', {'error':type(exc).__name__})
+                # The signal worker must see this snapshot's complete AI input
+                # before its delivery wake-up, rather than the previous cycle.
+                server_signals.queue_notifications(data, detector_result)
                 data['recent_snapshots_by_event'] = history['events']
             except Exception as exc:
                 server_signals.STATUS['error'] = type(exc).__name__

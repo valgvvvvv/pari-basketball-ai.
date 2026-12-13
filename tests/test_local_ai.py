@@ -9,6 +9,19 @@ import local_ai as ai
 
 
 class LocalAITests(unittest.TestCase):
+    def test_outstanding_signal_retries_after_inference_that_did_not_reach_message(self):
+        now=time.time();c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai,'_INPUTS',{'one':c}),patch.object(ai,'_RESULTS',{'one':{'period':2}}),\
+             patch.object(ai,'_SIGNALLED',{'one':now-10}),patch.object(ai,'_ATTEMPTS',{'one':now-4}),\
+             patch.object(ai,'_RETRY_AT',{}):
+            self.assertEqual([k for k,_ in ai.eligible_queue(now)],['one'])
+
+    def test_pending_signal_with_cached_old_answer_outranks_aged_background(self):
+        now=time.time();c={'period':2}
+        with patch.object(ai,'_SIGNALLED',{'signal':now-2}),patch.object(ai,'_RESULTS',{'signal':{'period':2}}),\
+             patch.object(ai,'_QUEUED_AT',{'signal':now-2,'background':now-300}):
+            self.assertLess(ai.queue_rank(('signal',c),now),ai.queue_rank(('background',c),now))
+
     def test_no_market_preview_is_submitted_to_ai_with_its_numeric_forecast(self):
         with patch.dict(os.environ,{'PARI_LOCAL_MODE':'1'}),patch.object(ai,'_INPUTS',{}):
             ai.submit({'events':[self.event],'checked_at_utc':self.stamp},
@@ -203,7 +216,7 @@ class LocalAITests(unittest.TestCase):
 
     def test_long_waiting_first_answer_precedes_repeated_refresh(self):
         now=time.time();c={'period':2,'period_length_seconds':600,'remaining_seconds':300}
-        with patch.object(ai,'_SELECTED',('',0)),patch.object(ai,'_SIGNALLED',{'refresh':now}),\
+        with patch.object(ai,'_SELECTED',('',0)),patch.object(ai,'_SIGNALLED',{}),\
              patch.object(ai,'_RESULTS',{'refresh':{'period':2}}),\
              patch.object(ai,'_QUEUED_AT',{'new':now-200,'refresh':now-30}),\
              patch.object(ai,'_ATTEMPTS',{'refresh':now-1000}):

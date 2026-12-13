@@ -35,6 +35,23 @@ def event(period=3):
 
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_delayed_but_allowed_snapshot_followup_is_labelled_instead_of_discarded(self):
+        now=life.now_ts();first=card(identity='delayed-ai');first['ai_at_send']={'status':'pending'}
+        life.register(first,901,signals.message_for(first),now-8)
+        row=life.rows()[0]
+        answer={'status':'shadow','period':2,'line':44.5,'outlook':'under','expected_total':39,
+                'source_time':now-65,'generated_at':now-1,'remaining_seconds':300}
+        self.assertTrue(life.save_ai_followup(row,{'period':2,'local_ai_review':answer}))
+        self.assertTrue(row['payload']['ai_followup']['stale'])
+        self.assertIn('предыдущему снимку',life.group_text([row]))
+
+    def test_delivery_metrics_use_acknowledgement_time_not_generation_time(self):
+        review={'status':'shadow','outlook':'under','generated_at':104,'duration_seconds':3}
+        with patch.object(signals,'STATUS',{}):
+            signals.record_ai_ack(123,100,review,acknowledged_at=112)
+            sample=signals.STATUS['ai_delivery_acknowledgements']['123']
+            self.assertEqual(sample['first_fresh_answer_seconds'],12)
+
     async def test_received_ai_answer_survives_later_pending_quote(self):
         import local_ai
         first=card(identity='ai-first');first['ai_at_send']={'status':'shadow','period':2,'line':44.5,

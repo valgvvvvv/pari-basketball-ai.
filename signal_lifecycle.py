@@ -361,12 +361,14 @@ def save_ai_followup(row,event):
     if (row.get('result') or p.get('ai_followup') or not needs_answer or
             s.get('target') not in ('quarter','half') or event.get('period')!=s.get('period') or
             r.get('status')!='shadow' or r.get('period')!=s.get('period')):return False
+    import local_ai
     source=r.get('source_time');generated=r.get('generated_at');remaining=r.get('remaining_seconds')
     if (not all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in (source,generated,remaining)) or
-            remaining<=0 or not -45<=source-row['sent_at']<=120 or
-            not row['sent_at']<=generated<=row['sent_at']+180 or now_ts()-source>90):return False
-    import local_ai
+            remaining<=0 or not -local_ai.MAX_CONTEXT_AGE<=source-row['sent_at']<=120 or
+            not row['sent_at']<=generated<=row['sent_at']+180 or now_ts()-source>local_ai.MAX_CONTEXT_AGE):return False
     r=local_ai.compare_to_signal(r,s)
+    if source<row['sent_at']-45:
+        r['stale']=True;r['age_seconds']=round(max(0,now_ts()-source),1)
     if r.get('outlook')not in ('over','under'):return False
     updated={**p,'ai_followup':r}
     db=connect()

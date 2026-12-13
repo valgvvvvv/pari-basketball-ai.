@@ -400,7 +400,7 @@ def queue_rank(item,now):
     urgent=now-_SIGNALLED.get(identity,0)<180
     # A first answer must not lose forever to refreshes whose attempt age was
     # previously capped above the fixed priority of unseen matches.
-    lane=0 if urgent and missing else 1 if waiting>=90 else 2 if urgent else 3 if missing else 4
+    lane=0 if urgent else 1 if waiting>=90 else 3 if missing else 4
     return (lane,_SIGNALLED.get(identity,now) if urgent else -waiting-boost,_ATTEMPTS.get(identity,0))
 
 
@@ -408,8 +408,8 @@ def eligible_queue(now):
     def due(key,context):
         attempt=_ATTEMPTS.get(key,0)
         first=(_RESULTS.get(key)or{}).get('period')!=context['period']
-        new_signal=_SIGNALLED.get(key,0)>attempt and now-_SIGNALLED.get(key,0)<180
-        return new_signal or now-attempt>=EVENT_REFRESH_SECONDS or (first and now-attempt>=15)
+        outstanding=_SIGNALLED.get(key,0)>0 and now-_SIGNALLED[key]<180
+        return (outstanding and now-attempt>=1) or now-attempt>=EVENT_REFRESH_SECONDS or (first and now-attempt>=15)
     eligible=[(k,c) for k,c in _INPUTS.items() if 0<=now-c['source_time']<=MAX_CONTEXT_AGE and c['remaining_seconds']>0 and
         now>=_RETRY_AT.get(k,0) and due(k,c)]
     return sorted(eligible,key=lambda item:(queue_rank(item,now),now-item[1]['source_time']>FRESH_CONTEXT_AGE))
@@ -596,7 +596,10 @@ def for_signal(card,prioritize=True):
             return {'status':'pending'}
         result['age_seconds']=round(time.time()-result['source_time'],1)
         result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score'] or result['age_seconds']>90
-        return compare_to_signal(result,signal)
+        result=compare_to_signal(result,signal)
+        if prioritize and not result['stale'] and result.get('outlook') in ('over','under'):
+            clear_signal_priority(identity)
+        return result
 
 
 def telegram_line(payload, settled=False):

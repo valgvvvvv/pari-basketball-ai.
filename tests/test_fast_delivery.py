@@ -12,6 +12,14 @@ import server_signals as signals
 
 
 class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stale_cached_answer_does_not_cancel_pending_fresh_review(self):
+        review={'status':'shadow','outlook':'under','stale':True,'period':2,'line':40.5,'expected_total':39}
+        with patch.object(signals.local_ai,'for_signal',return_value=review),\
+             patch.object(signals.local_ai,'clear_signal_priority') as clear:
+            await signals.deliver([self.card])
+            signals.say.assert_awaited_once()
+            clear.assert_not_called()
+
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.patches = [
