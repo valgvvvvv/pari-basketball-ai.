@@ -64,6 +64,8 @@ _TELEGRAM_LOOP = None
 _TELEGRAM_RETRY_UNTIL = 0
 _TELEGRAM_TEXT_VERIFIED = set()
 _EDIT_RETRY_AT = {}
+_FINAL_TASK = None
+_DAILY_TASK = None
 
 
 def record_ai_ack(message_id, sent_at, review, acknowledged_at=None):
@@ -830,7 +832,7 @@ def restore_journal_receipts():
     return restored
 
 
-async def results_once():
+async def results_once(check_finals=True):
     if not enabled():
         return
     import signal_results
@@ -932,13 +934,25 @@ async def results_once():
         counts[key] = counts.get(key, 0)+1
     STATUS['result_counts'] = counts
     STATUS['results_checked_at_utc'] = datetime.now(timezone.utc).isoformat()
-    # Publish already confirmed live-period outcomes before slow final lookups.
-    # Newly found protocols wake the next edit pass immediately.
+    if check_finals:await final_check_once()
+
+
+async def final_check_once():
+    import signal_results
+    # One existing final-check pipeline; the Telegram editor never waits on its
+    # network requests. Completed protocols wake the editor through RESULT_WAKE.
     async with FINAL_CHECK_LOCK:
         diagnostics = await signal_results.check_finals()
         STATUS['final_check_diagnostics'] = diagnostics if isinstance(diagnostics, dict) else {}
     if any(STATUS['final_check_diagnostics'].get(k, 0) for k in ('primary_settled', 'secondary_settled')):
         RESULT_WAKE.set()
+
+
+async def background_operation(operation, error_key):
+    try:
+        await operation()
+        STATUS.pop(error_key,None)
+    except Exception as exc:STATUS[error_key]=type(exc).__name__
 
 
 async def daily_report_once(now=None):
@@ -969,7 +983,7 @@ async def daily_report_once(now=None):
 
 
 async def daily_report_loop():
-    global _RESULT_LOOP
+    global _RESULT_LOOP,_FINAL_TASK,_DAILY_TASK
     _RESULT_LOOP=asyncio.get_running_loop()
     # Separate from live collection. The existing GitHub job restores this
     # checkpoint and wakes the free service, including a dedicated 20:00 UTC run.
@@ -979,8 +993,11 @@ async def daily_report_loop():
         STATUS['lifecycle_error'] = 'journal_restore_failed'
     while True:
         try:
-            await results_once()
-            await daily_report_once()
+            await results_once(check_finals=False)
+            if _FINAL_TASK is None or _FINAL_TASK.done():
+                _FINAL_TASK=asyncio.create_task(background_operation(final_check_once,'final_check_error'))
+            if _DAILY_TASK is None or _DAILY_TASK.done():
+                _DAILY_TASK=asyncio.create_task(background_operation(daily_report_once,'daily_report_error'))
             STATUS.pop('daily_report_error', None)
         except Exception as exc:
             STATUS['daily_report_error'] = type(exc).__name__

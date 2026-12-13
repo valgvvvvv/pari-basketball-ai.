@@ -12,6 +12,25 @@ import server_signals as signals
 
 
 class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ai_editor_does_not_wait_for_background_final_protocol_requests(self):
+        now=time.time();card={**self.card,'ai_at_send':{'status':'pending'}}
+        signals.lifecycle.register(card,42,signals.message_for(card),now-1)
+        answer={'status':'shadow','event_id':card['event'],'period':2,'line':40.5,'expected_total':39,'outlook':'under',
+                'source_time':now-2,'generated_at':now,'remaining_seconds':300}
+        signals.publish_ai_followup(card['event'],answer)
+        entered,release=asyncio.Event(),asyncio.Event()
+        async def slow():entered.set();await release.wait();return {}
+        with patch('signal_results.check_finals',AsyncMock(side_effect=slow)),\
+             patch.object(signals,'telegram',AsyncMock()) as transport:
+            task=asyncio.create_task(signals.final_check_once())
+            try:
+                await asyncio.wait_for(entered.wait(),1)
+                await asyncio.wait_for(signals.results_once(check_finals=False),1)
+                transport.assert_awaited_once()
+                self.assertIn('ИИ — получен позже',transport.call_args.kwargs['text'])
+                self.assertFalse(task.done())
+            finally:release.set();await task
+
     async def test_stale_cached_answer_does_not_cancel_pending_fresh_review(self):
         review={'status':'shadow','outlook':'under','stale':True,'period':2,'line':40.5,'expected_total':39}
         with patch.object(signals.local_ai,'for_signal',return_value=review),\
