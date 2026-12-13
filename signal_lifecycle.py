@@ -69,6 +69,7 @@ def connect():
                     db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
                     db.execute('CREATE TABLE IF NOT EXISTS evidence (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
                     db.execute('CREATE INDEX IF NOT EXISTS messages_by_telegram_id ON messages(message_id)')
+                    db.execute("CREATE INDEX IF NOT EXISTS messages_by_event_id ON messages(json_extract(payload,'$.event'))")
                     db.execute("INSERT OR IGNORE INTO settings VALUES ('started_at', ?)", (str(now_ts()),))
                     db.commit()
                     _DB_INITIALIZED_PATHS.add(key)
@@ -149,6 +150,23 @@ def rows_for_message(message_id):
         return [dict(id=i,message_id=m,sent_at=t,payload=json.loads(p),
                      result=json.loads(r) if r else None,edited_hash=h)
                 for i,m,t,p,r,h in db.execute('SELECT * FROM messages WHERE message_id=? ORDER BY sent_at,id',(message_id,))]
+    finally:db.close()
+
+
+def rows_for_events(event_ids):
+    keys=list(dict.fromkeys(str(x) for x in event_ids))
+    if not keys:return []
+    db=connect()
+    try:
+        query="SELECT * FROM messages WHERE json_extract(payload,'$.event') IN ("+','.join('?' for _ in keys)+') ORDER BY sent_at,id'
+        return [dict(id=i,message_id=m,sent_at=t,payload=json.loads(p),result=json.loads(r) if r else None,edited_hash=h)
+                for i,m,t,p,r,h in db.execute(query,keys)]
+    finally:db.close()
+
+
+def pending_count():
+    db=connect()
+    try:return db.execute('SELECT COUNT(*) FROM messages WHERE result IS NULL').fetchone()[0]
     finally:db.close()
 
 
@@ -334,7 +352,7 @@ def observe(events):
         db.commit()
     finally:
         db.close()
-    for row in rows():
+    for row in rows_for_events(by_id):
         observed=by_id.get(row['payload']['event'])
         if observed:
             save_ai_followup(row,observed)

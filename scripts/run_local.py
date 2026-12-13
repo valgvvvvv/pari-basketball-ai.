@@ -68,7 +68,7 @@ stop=threading.Event()
 def save():
     state=signal_lifecycle.export_state()
     temp=checkpoint.with_suffix('.tmp')
-    with gzip.open(temp,'wt',encoding='utf-8') as f:json.dump(state,f,ensure_ascii=False,allow_nan=False)
+    with gzip.open(temp,'wt',encoding='utf-8',compresslevel=1) as f:json.dump(state,f,ensure_ascii=False,allow_nan=False)
     os.replace(temp,checkpoint)
 def persist_loop():
     while not stop.wait(20):

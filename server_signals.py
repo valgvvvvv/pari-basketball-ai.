@@ -649,12 +649,11 @@ async def process(data, history, publish=True):
     # from this new snapshot. A coherent later period is enough; do not wait for
     # an arbitrary wall-clock delay once PARI has already moved to the next period.
     process_started = time.perf_counter()
-    before = await asyncio.to_thread(lifecycle.rows)
+    before = await asyncio.to_thread(lifecycle.pending_count)
     await asyncio.to_thread(lifecycle.observe, snapshot.get('events', []))
-    after = await asyncio.to_thread(lifecycle.rows)
-    STATUS['previous_results_checked'] = sum(not row.get('result') for row in before)
-    STATUS['previous_results_settled'] = max(
-        0, sum(not row.get('result') for row in before) - sum(not row.get('result') for row in after))
+    after = await asyncio.to_thread(lifecycle.pending_count)
+    STATUS['previous_results_checked'] = before
+    STATUS['previous_results_settled'] = max(0,before-after)
     STATUS['previous_results_checked_at_utc'] = datetime.now(timezone.utc).isoformat()
     RESULT_WAKE.set()
     lifecycle_finished = time.perf_counter()

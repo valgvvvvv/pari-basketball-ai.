@@ -35,6 +35,19 @@ def event(period=3):
 
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_observation_reads_only_receipts_of_current_events(self):
+        self.save(card(identity='active'))
+        other=card(identity='other');other['event']='other';other['origin']['id']='other'
+        self.save(other)
+        self.assertEqual(len(life.rows_for_events(['42'])),1)
+        self.assertEqual(life.pending_count(),2)
+        with patch.object(life,'rows',side_effect=AssertionError('full history read in LIVE path')):
+            life.observe([event()])
+        records={r['id']:r for r in life.rows()}
+        self.assertEqual(records['active']['result']['state'],'won')
+        self.assertIsNone(records['other']['result'])
+        self.assertEqual(life.pending_count(),1)
+
     async def test_delayed_but_allowed_snapshot_followup_is_labelled_instead_of_discarded(self):
         now=life.now_ts();first=card(identity='delayed-ai');first['ai_at_send']={'status':'pending'}
         life.register(first,901,signals.message_for(first),now-8)
