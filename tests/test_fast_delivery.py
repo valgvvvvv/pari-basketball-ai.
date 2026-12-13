@@ -12,6 +12,24 @@ import server_signals as signals
 
 
 class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_network_failure_does_not_acknowledge_old_result_edits(self):
+        row={'id':'r','message_id':42,'sent_at':time.time()-50,'payload':{
+            'event':'event','teams':'A — B','signal':self.card['signal'],'original_text':'entry'},
+            'result':{'state':'won','score':[20,18],'total':38,'evidence':{'source':'PARI'}}}
+        row['edited_hash']=signals.lifecycle.edit_hash(signals.lifecycle.group_text([row]))
+        with patch.object(signals,'_TELEGRAM_TEXT_VERIFIED',set())as verified,\
+             patch.object(signals.lifecycle,'rows',return_value=[row]),\
+             patch.object(signals.lifecycle,'rows_for_message',return_value=[row]),\
+             patch.object(signals.lifecycle,'mark_edited'),\
+             patch('forecast_journal.reconcile_lifecycle',return_value={}),\
+             patch.object(signals,'telegram',AsyncMock(side_effect=signals.TelegramTransportError('read_timeout')))as transport:
+            await signals.results_once(check_finals=False)
+            self.assertEqual(len(verified),0)
+            transport.side_effect=None
+            await signals.results_once(check_finals=False)
+            self.assertEqual(transport.await_count,2)
+            self.assertEqual(len(verified),1)
+
     async def test_ai_editor_does_not_wait_for_background_final_protocol_requests(self):
         now=time.time();card={**self.card,'ai_at_send':{'status':'pending'}}
         signals.lifecycle.register(card,42,signals.message_for(card),now-1)
@@ -160,6 +178,31 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        for key,value in [('_TELEGRAM_NETWORK_RETRY_UNTIL',0),('_TELEGRAM_NETWORK_FAILURES',0),('_TELEGRAM_PROBING',False)]:
+            p=patch.object(signals,key,value);p.start();self.addCleanup(p.stop)
+
+    async def test_recovery_probes_once_then_wakes_current_delivery(self):
+        client=Mock(is_closed=False)
+        client.post=AsyncMock(side_effect=[httpx.ReadTimeout('private-url'),
+            httpx.Response(200,json={'ok':True,'result':{'id':1}}),
+            httpx.Response(200,json={'ok':True,'result':{'message_id':4}})])
+        clock={'now':1000}
+        with patch.dict(os.environ,{'SIGNAL_BOT_TOKEN':'never-print-this'}),\
+             patch.object(signals,'_TELEGRAM_CLIENT',client),\
+             patch.object(signals,'_TELEGRAM_LOOP',asyncio.get_running_loop()),\
+             patch.object(signals,'_TELEGRAM_RETRY_UNTIL',0),patch.object(signals,'STATUS',{}),\
+             patch.object(signals.time,'time',side_effect=lambda:clock['now']):
+            with self.assertRaises(signals.TelegramTransportError):await signals.telegram('sendMessage',text='test')
+            with self.assertRaises(signals.TelegramTransportError):await signals.telegram('editMessageText',text='test')
+            self.assertFalse(await signals.recover_transport())
+            self.assertEqual(client.post.await_count,1)
+            clock['now']=1004
+            self.assertTrue(await signals.recover_transport())
+            self.assertEqual(signals.STATUS['telegram_transport']['state'],'connected')
+            self.assertEqual(await signals.telegram('sendMessage',text='test'),{'message_id':4})
+            self.assertEqual(client.post.await_count,3)
+
     def test_upstream_502_is_not_mislabeled_as_bot_configuration(self):
         self.assertEqual(signals.TelegramAPIError(502,'upstream private text').kind,'upstream_unavailable')
 

@@ -62,6 +62,9 @@ RESULT_WAKE = asyncio.Event()
 _TELEGRAM_CLIENT = None
 _TELEGRAM_LOOP = None
 _TELEGRAM_RETRY_UNTIL = 0
+_TELEGRAM_NETWORK_RETRY_UNTIL = 0
+_TELEGRAM_NETWORK_FAILURES = 0
+_TELEGRAM_PROBING = False
 _TELEGRAM_TEXT_VERIFIED = set()
 _EDIT_RETRY_AT = {}
 _FINAL_TASK = None
@@ -104,9 +107,41 @@ class TelegramAPIError(RuntimeError):
 
 class TelegramTransportError(RuntimeError):
     """Useful error category without a token-bearing URL or raw exception."""
-    def __init__(self,kind):
+    def __init__(self,kind,retry_after=3):
         self.kind=kind
+        self.retry_after=retry_after
         super().__init__('Telegram connection failed: '+kind)
+
+
+def transport_failed(kind,http_status=None):
+    global _TELEGRAM_NETWORK_FAILURES,_TELEGRAM_NETWORK_RETRY_UNTIL
+    _TELEGRAM_NETWORK_FAILURES+=1
+    delay=min(30,3*2**min(4,_TELEGRAM_NETWORK_FAILURES-1))
+    _TELEGRAM_NETWORK_RETRY_UNTIL=time.time()+delay
+    STATUS['telegram_transport']={'state':'unavailable','reason':kind,
+        'http_status':http_status,'consecutive_failures':_TELEGRAM_NETWORK_FAILURES,
+        'retry_at':_TELEGRAM_NETWORK_RETRY_UNTIL,
+        'failed_at_utc':datetime.now(timezone.utc).isoformat()}
+
+
+def transport_connected():
+    global _TELEGRAM_NETWORK_FAILURES,_TELEGRAM_NETWORK_RETRY_UNTIL
+    _TELEGRAM_NETWORK_FAILURES=0;_TELEGRAM_NETWORK_RETRY_UNTIL=0
+    STATUS['telegram_transport']={'state':'connected','last_success_at_utc':datetime.now(timezone.utc).isoformat()}
+
+
+async def recover_transport():
+    """One read-only probe; no send lock, no reset of receipts or pending updates."""
+    global _TELEGRAM_PROBING
+    if not _TELEGRAM_NETWORK_FAILURES:return True
+    if _TELEGRAM_PROBING or time.time()<max(_TELEGRAM_NETWORK_RETRY_UNTIL,_TELEGRAM_RETRY_UNTIL):return False
+    _TELEGRAM_PROBING=True
+    try:
+        await telegram('getMe')
+        WAKE.set();RESULT_WAKE.set()
+        return True
+    except (TelegramTransportError,TelegramAPIError,TelegramRetryAfter):return False
+    finally:_TELEGRAM_PROBING=False
 
 
 async def close_transport():
@@ -417,12 +452,15 @@ async def telegram(method, **payload):
     global _TELEGRAM_CLIENT, _TELEGRAM_LOOP, _TELEGRAM_RETRY_UNTIL
     if _TELEGRAM_RETRY_UNTIL > time.time():
         raise TelegramRetryAfter(_TELEGRAM_RETRY_UNTIL-time.time())
+    if method!='getMe' and (_TELEGRAM_PROBING or _TELEGRAM_NETWORK_RETRY_UNTIL>time.time()):
+        raise TelegramTransportError('recovery_backoff',max(1,_TELEGRAM_NETWORK_RETRY_UNTIL-time.time()))
     try:
         loop = asyncio.get_running_loop()
         if _TELEGRAM_CLIENT is None or _TELEGRAM_CLIENT.is_closed or _TELEGRAM_LOOP is not loop:
             _TELEGRAM_CLIENT = httpx.AsyncClient(timeout=httpx.Timeout(8, connect=3, pool=2))
             _TELEGRAM_LOOP = loop
-        response = await _TELEGRAM_CLIENT.post('https://api.telegram.org/bot' + os.environ['SIGNAL_BOT_TOKEN'] + '/' + method, json=payload)
+        options={'timeout':httpx.Timeout(20,connect=3,pool=2)} if method=='getMe' else {}
+        response = await _TELEGRAM_CLIENT.post('https://api.telegram.org/bot' + os.environ['SIGNAL_BOT_TOKEN'] + '/' + method, json=payload,**options)
         data = response.json()
         if response.status_code == 429 or data.get('error_code') == 429:
             try:
@@ -435,13 +473,14 @@ async def telegram(method, **payload):
             raise TelegramRetryAfter(seconds)
         if not data.get('ok'):
             if method == 'editMessageText' and 'message is not modified' in str(data.get('description', '')).lower():
+                transport_connected()
                 return {'unchanged': True}
             error=TelegramAPIError(data.get('error_code',response.status_code),data.get('description'))
-            STATUS['telegram_transport']={'state':'unavailable' if error.kind=='upstream_unavailable' else 'rejected',
-                'reason':error.kind,'http_status':response.status_code,
-                'failed_at_utc':datetime.now(timezone.utc).isoformat()}
+            if error.kind=='upstream_unavailable':transport_failed(error.kind,response.status_code)
+            else:STATUS['telegram_transport']={'state':'rejected','reason':error.kind,'http_status':response.status_code,
+                    'failed_at_utc':datetime.now(timezone.utc).isoformat()}
             raise error
-        STATUS['telegram_transport']={'state':'connected','last_success_at_utc':datetime.now(timezone.utc).isoformat()}
+        transport_connected()
         return data['result']
     except (TelegramRetryAfter,TelegramAPIError):
         raise
@@ -452,8 +491,7 @@ async def telegram(method, **payload):
               'pool_timeout' if isinstance(exc,httpx.PoolTimeout) else
               'connect_error' if isinstance(exc,httpx.ConnectError) else
               'protocol_error' if isinstance(exc,httpx.RemoteProtocolError) else 'transport_error')
-        STATUS['telegram_transport']={'state':'unavailable','reason':kind,
-            'failed_at_utc':datetime.now(timezone.utc).isoformat()}
+        transport_failed(kind)
         raise TelegramTransportError(kind) from None
 
 
@@ -604,7 +642,7 @@ async def deliver(cards, current_only=False):
                     else:
                         result = await say(message_text)
                 except Exception as exc:
-                    RETRY_AT[key] = time.time() + (exc.retry_after if isinstance(exc, TelegramRetryAfter) else 3)
+                    RETRY_AT[key] = time.time() + getattr(exc,'retry_after',3)
                     decision['state'] = 'failed_retrying'
                     failures.append({'event': str(card['event']), 'target': card['signal']['target'],
                                      'reason':exc.kind if isinstance(exc,(TelegramTransportError,TelegramAPIError)) else type(exc).__name__})
@@ -830,6 +868,7 @@ async def delivery_loop():
             pass
         WAKE.clear()
         try:
+            if not await recover_transport():continue
             await deliver(list(PENDING.values()), current_only=True)
         except Exception as exc:
             STATUS['delivery_error'] = type(exc).__name__
@@ -926,6 +965,10 @@ async def results_once(check_finals=True):
                     if len(failures)>50:failures.pop(next(iter(failures)))
                     if kind in ('message_not_found','message_not_editable'):
                         _EDIT_RETRY_AT[verification_key]=time.time()+3600
+                    if isinstance(exc,TelegramTransportError) or kind=='upstream_unavailable':
+                        # Do not mark an unacknowledged network edit verified.
+                        # Leave it pending and release the editor to recovery.
+                        break
                     # A restored checkpoint may contain an old/deleted Telegram
                     # message that can no longer be edited.  It must not consume
                     # the bounded verification budget on every pass and starve
