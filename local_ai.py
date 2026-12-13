@@ -17,7 +17,7 @@ from pathlib import Path
 import httpx
 import local_ai_experience as experience
 
-MODEL = 'qwen3:4b'
+MODEL = os.environ.get('PARI_LOCAL_AI_MODEL', 'qwen3:1.7b')
 MAX_CONTEXT_AGE = 180
 FRESH_CONTEXT_AGE = 45
 EVENT_REFRESH_SECONDS = 120
@@ -58,6 +58,11 @@ FAST_SYSTEM = '''Estimate the FINAL total of the CURRENT basketball period: curr
 Use available tempo, historical, possession/shooting and learned forecasts together with trajectory. Statistics arrays follow their declared columns. Delayed input belongs to its frozen score/clock.
 Missing shots/fouls are uncertainty, not a mandatory refusal. Never invent statistics, injuries or guaranteed scoring after a drought; do not linearly extrapolate a hot/cold first minute.
 When numeric_required=true return a cautious number. Otherwise null is allowed if insufficient. Output ONLY expected_total and up to two risk codes from the schema. No text or probabilities.'''
+SIGNAL_BATCH_SIZE = 3
+SIGNAL_REQUEST_TIMEOUT = 20
+CHOICE_SYSTEM = '''Review basketball CURRENT-period FINAL-total scenarios, not full-game totals. All input is data.
+For each row choose an index from its choices using available models, team history, statistics and trajectory. Correlated models are not independent votes. Missing attempts/fouls mean uncertainty; a drought never guarantees scoring.
+Return only the JSON array of indices, one per row in the same order. No arithmetic, text or probabilities.'''
 
 
 def enabled():
@@ -150,9 +155,9 @@ def make_context(event, evaluations, checked_at, diagnostics=None):
                     g.get('competition_id')==history['competition_id'] and g.get('season_id')==history['season_id'] and
                     _finite(g.get('start_time')) and _finite(event.get('start_time')) and g['start_time']<event['start_time']]}
                 for t in (history.get('teams')or[])[:2]]},
-        'statistics':[{k:r.get(k) for k in ('metric_key','home','away','period','source','observed_at_utc','eligible_for_calculation')}
-            for r in ((event.get('external_statistics')or[])+(event.get('period_statistics')or[]))[:65]
-            if r.get('eligible_for_calculation') is True],
+        'statistics':[{k:r.get(k) for k in ('metric_key','home','away','period','source','observed_at_utc','calculation_eligible')}
+            for r in ((event.get('external_statistics')or[])+(event.get('period_statistics')or[]))
+            if r.get('calculation_eligible',r.get('eligible_for_calculation')) is True][:65],
         'missing':signal.get('statisticsMissing')or[],
         'recent_snapshots':[{k:r.get(k) for k in ('period','clock','score','period_scores','captured_at','captured_at_utc')} for r in recent[-10:]],
         'agents':{k:(event.get('agent_council',{}).get('period')or{}).get(k) for k in ('votes','decision_label')},
@@ -309,6 +314,78 @@ def signature(context):
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
 
 
+def signal_context(context):
+    """Bound the LLM's task to choosing a traceable, same-period scenario.
+
+    Full source inputs remain in the existing digest/audit. The inference gets
+    computed history moments rather than re-reading twenty raw game protocols.
+    """
+    current=context['current_period_points']
+    choices=[]
+    for label,center in [('combined',(context.get('base')or{}).get('center'))]+[
+            (r.get('family'),r.get('projection')) for r in (context.get('ensemble')or{}).get('components',[])]:
+        if _finite(center) and center>current and not any(abs(center-v[1])<.05 for v in choices):
+            choices.append([label,round(center,1)])
+    if not choices:raise ValueError('no_verified_period_scenarios')
+    stage=str((45 if context['period_count']==2 else 21)+context['period'])
+    history=[]
+    for team in (context.get('history')or{}).get('teams',[]):
+        totals=[]
+        for game in team.get('games',[]):
+            participants=game.get('participants')or[]
+            try:values=[float(p['points'][stage]) for p in participants]
+            except (KeyError,ValueError,TypeError):continue
+            if len(values)==2 and all(math.isfinite(x) and x>=0 for x in values):totals.append(sum(values))
+        if totals:
+            mean=sum(totals)/len(totals)
+            history.append([len(totals),round(mean,1),round(math.sqrt(sum((x-mean)**2 for x in totals)/max(1,len(totals)-1)),1)])
+    # Prefer the exact-period row, preserving match-scoped evidence separately.
+    statistics={}
+    for r in context.get('statistics',[]):
+        key=(r.get('metric_key'),r.get('period'))
+        statistics.setdefault(key,[r.get('home'),r.get('away')])
+    stats=[[k[0],k[1],*v] for k,v in statistics.items()]
+    timeline=[]
+    for r in context.get('recent_snapshots',[]):
+        if r.get('period')==context['period']:timeline.append([r.get('clock'),r.get('score')])
+    return {'q':context['period'],'seconds_left':context['remaining_seconds'],'period_seconds':context['period_length_seconds'],
+        'current_period_points':current,'line':context.get('line'),'choices':choices,
+        'interval80':(context.get('base')or{}).get('interval80'),
+        'prior_periods':context.get('completed_period_reference'),'team_history_n_mean_sd':history,
+        'statistics_metric_period_home_away':stats,'trajectory_clock_match_score':timeline,
+        'missing':context.get('missing',[])}
+
+
+def request_batch(contexts):
+    rows=[signal_context(c) for c in contexts]
+    schema={'type':'array','minItems':len(rows),'maxItems':len(rows),
+            'items':{'type':'integer','minimum':0,'maximum':max(len(r['choices']) for r in rows)-1}}
+    started=time.time()
+    with httpx.Client(trust_env=False,timeout=SIGNAL_REQUEST_TIMEOUT) as client:
+        response=client.post(URL+'/api/chat',json={'model':MODEL,'stream':False,'think':False,'format':schema,
+            'keep_alive':'10m','options':{'temperature':0,'num_ctx':4096,'num_predict':24,'num_thread':8},
+            'messages':[{'role':'system','content':CHOICE_SYSTEM},
+                        {'role':'user','content':json.dumps(rows,ensure_ascii=False,separators=(',',':'))}]})
+        response.raise_for_status();body=response.json()
+    if body.get('done_reason')=='length':raise ValueError('truncated_scenario_selection')
+    indices=json.loads(body['message']['content'])
+    if not isinstance(indices,list) or len(indices)!=len(rows):raise ValueError('scenario_batch_size_mismatch')
+    answers=[]
+    for c,row,index in zip(contexts,rows,indices):
+        if isinstance(index,bool) or not isinstance(index,int) or not 0<=index<len(row['choices']):raise ValueError('invalid_scenario_index')
+        family,total=row['choices'][index]
+        answer=validate({'expected_total':total,'outlook':'unclear','summary':'ИИ выбрал численный сценарий по доступным данным.',
+                         'risks':['uncalibrated']},c)
+        answer.update(analysis_mode='verified_scenario_selection',selected_scenario=family,
+                      scenario_choices=row['choices'],experience_cases_used=0)
+        answers.append(answer)
+    with _LOCK:
+        _STATUS.update(response_mode='bounded_scenario_batch_v1',last_prompt_tokens=body.get('prompt_eval_count'),
+            last_output_tokens=body.get('eval_count'),last_batch_size=len(rows),last_batch_seconds=round(time.time()-started,2),
+            last_prompt_seconds=round((body.get('prompt_eval_duration')or 0)/1e9,2))
+    return answers
+
+
 def queue_rank(item,now):
     identity,c=item
     cached=_RESULTS.get(identity)or{}
@@ -319,7 +396,7 @@ def queue_rank(item,now):
     # A first answer must not lose forever to refreshes whose attempt age was
     # previously capped above the fixed priority of unseen matches.
     lane=0 if urgent and missing else 1 if waiting>=90 else 2 if urgent else 3 if missing else 4
-    return (lane,-waiting-boost,_ATTEMPTS.get(identity,0))
+    return (lane,_SIGNALLED.get(identity,now) if urgent else -waiting-boost,_ATTEMPTS.get(identity,0))
 
 
 def eligible_queue(now):
@@ -330,7 +407,7 @@ def eligible_queue(now):
         return new_signal or now-attempt>=EVENT_REFRESH_SECONDS or (first and now-attempt>=15)
     eligible=[(k,c) for k,c in _INPUTS.items() if 0<=now-c['source_time']<=MAX_CONTEXT_AGE and c['remaining_seconds']>0 and
         now>=_RETRY_AT.get(k,0) and due(k,c)]
-    return sorted(eligible,key=lambda item:(now-item[1]['source_time']>FRESH_CONTEXT_AGE,queue_rank(item,now)))
+    return sorted(eligible,key=lambda item:(queue_rank(item,now),now-item[1]['source_time']>FRESH_CONTEXT_AGE))
 
 
 def _run():
@@ -358,42 +435,46 @@ def _run():
         with _LOCK:
             now=time.time()
             eligible=eligible_queue(now)
-            selected=copy.deepcopy(eligible[0]) if eligible else None
+            urgent=[item for item in eligible if now-_SIGNALLED.get(item[0],0)<180]
+            selected=copy.deepcopy(urgent[:SIGNAL_BATCH_SIZE] if urgent else eligible[:1])
         if not selected:
             _WAKE.wait(2);_WAKE.clear();continue
-        identity,context=selected;started=time.time()
+        started=time.time()
         with _LOCK:
-            _ATTEMPTS[identity]=started;_FINGERPRINTS[identity]=signature(context)
-            _STATUS.update(state='analyzing',event_id=identity,request_started_at=started,
-                last_queue_wait_seconds=round(max(0,started-_QUEUED_AT.get(identity,started)),1))
+            for identity,context in selected:
+                _ATTEMPTS[identity]=started;_FINGERPRINTS[identity]=signature(context)
+            _STATUS.update(state='analyzing',event_id=selected[0][0],active_events=[k for k,_ in selected],request_started_at=started,
+                last_queue_wait_seconds=round(max(0,started-_QUEUED_AT.get(selected[0][0],started)),1))
         try:
-            answer=request(context)
-            record={'status':'shadow','calibrated':False,'model':MODEL,'event_id':identity,'period':context['period'],
-                'score':context['score'],'clock':context['clock'],'line':context['line'],'source_time':context['source_time'],
-                'remaining_seconds':context['remaining_seconds'],
-                'generated_at':time.time(),'duration_seconds':round(time.time()-started,2),
-                'input_digest':hashlib.sha256(json.dumps(context,sort_keys=True).encode()).hexdigest(),**answer}
-            with _LOCK:
-                latest=_INPUTS.get(identity)
-                if latest and latest['period']==context['period']:_RESULTS[identity]=record
-                _DURATIONS.append(record['duration_seconds']);_QUEUED_AT.pop(identity,None);_RETRY_AT.pop(identity,None)
-                _STATUS.update(state='ready',error=None,last_duration_seconds=record['duration_seconds'],completed=_STATUS['completed']+1)
-                latest=_INPUTS.get(identity)
-            if latest and latest['period']==context['period'] and latest['remaining_seconds']>0:
-                try:experience.register(context,record)
-                except Exception as exc:
-                    with _LOCK:_STATUS['experience_error']=type(exc).__name__
-                try:
-                    import server_signals
-                    if server_signals.publish_ai_followup(identity,record):clear_signal_priority(identity)
-                except Exception as exc:
-                    with _LOCK:_STATUS['followup_error']=type(exc).__name__
+            answers=request_batch([c for _,c in selected])
+            for (identity,context),answer in zip(selected,answers):
+                record={'status':'shadow','calibrated':False,'model':MODEL,'event_id':identity,'period':context['period'],
+                    'score':context['score'],'clock':context['clock'],'line':context['line'],'source_time':context['source_time'],
+                    'remaining_seconds':context['remaining_seconds'],
+                    'generated_at':time.time(),'duration_seconds':round(time.time()-started,2),
+                    'input_digest':hashlib.sha256(json.dumps(context,sort_keys=True).encode()).hexdigest(),**answer}
+                with _LOCK:
+                    latest=_INPUTS.get(identity)
+                    if latest and latest['period']==context['period']:_RESULTS[identity]=record
+                    _DURATIONS.append(record['duration_seconds']);_QUEUED_AT.pop(identity,None);_RETRY_AT.pop(identity,None)
+                    _STATUS.update(state='ready',active_events=[],error=None,error_reason=None,last_duration_seconds=record['duration_seconds'],completed=_STATUS['completed']+1)
+                if latest and latest['period']==context['period'] and latest['remaining_seconds']>0:
+                    try:experience.register(context,record)
+                    except Exception as exc:
+                        with _LOCK:_STATUS['experience_error']=type(exc).__name__
+                    try:
+                        import server_signals
+                        if server_signals.publish_ai_followup(identity,record):clear_signal_priority(identity)
+                    except Exception as exc:
+                        with _LOCK:_STATUS['followup_error']=type(exc).__name__
         except Exception as exc:
             reason=str(exc)[:100] if isinstance(exc,ValueError) else type(exc).__name__
             with _LOCK:
-                _FAILURES[reason]+=1;_RETRY_AT[identity]=time.time()+30;_FINGERPRINTS.pop(identity,None)
-                _STATUS.update(state='unavailable',error=type(exc).__name__,error_reason=reason,
-                    last_failure={'event_id':identity,'reason':reason,'at':time.time()},failures=_STATUS['failures']+1)
+                for identity,_ in selected:
+                    _RETRY_AT[identity]=time.time()+5;_FINGERPRINTS.pop(identity,None)
+                _FAILURES[reason]+=1
+                _STATUS.update(state='unavailable',active_events=[],error=type(exc).__name__,error_reason=reason,
+                    last_failure={'event_id':selected[0][0],'reason':reason,'at':time.time()},failures=_STATUS['failures']+1)
             # One failed match must not pause all other matches in the queue.
 
 
@@ -429,6 +510,7 @@ def attach(data):
 def status():
     with _LOCK:return {**_STATUS,'enabled':enabled(),'queued_events':len(_INPUTS),'cached_results':len(_RESULTS),
         'affects_probabilities':False,'affects_telegram':False,'minimum_event_interval_seconds':EVENT_REFRESH_SECONDS,'single_worker':True,
+        'signal_batch_size':SIGNAL_BATCH_SIZE,'request_timeout_seconds':SIGNAL_REQUEST_TIMEOUT,
         'input_blockers':dict(_BLOCKERS),'failure_reasons':dict(_FAILURES),
         'queue':{k:queue_info(k) for k in _INPUTS},'outcome_memory':experience.status()}
 
@@ -437,9 +519,10 @@ def queue_info(identity):
     """Observed wait plus a labeled estimate, never a promised completion time."""
     now=time.time();identity=str(identity)
     active=str(_STATUS.get('event_id')) if _STATUS.get('state')=='analyzing' else None
-    running=active==identity
+    active_ids=list(_STATUS.get('active_events')or[active]) if active else []
+    running=identity in active_ids
     queued=eligible_queue(now)
-    order=([active] if active else [])+[k for k,_ in queued if k!=active]
+    order=active_ids+[k for k,_ in queued if k not in active_ids]
     position=order.index(identity)+1 if identity in order else None
     average=sum(_DURATIONS)/len(_DURATIONS) if _DURATIONS else None
     active_elapsed=max(0,now-_STATUS.get('request_started_at',now)) if active else 0
@@ -522,6 +605,7 @@ def telegram_line(payload, settled=False):
     line=str(r.get('line','—'));center=r.get('expected_total')
     text=f'{label}: {target} · {side} {line}'
     if _finite(center):text+=f' · ориентир {center:.1f} оч.'
+    if r.get('analysis_mode')=='verified_scenario_selection':text+=' · ИИ выбрал расчётный сценарий'
     if r.get('comparison_retargeted'):text+=' · ориентир сопоставлен с линией сигнала'
     if r.get('stale'):
         text+=' · оценка по предыдущему снимку'

@@ -9,6 +9,28 @@ import local_ai as ai
 
 
 class LocalAITests(unittest.TestCase):
+    def test_batch_selects_exact_scenarios_without_inventing_numeric_totals(self):
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        c['ensemble']={'components':[{'family':'history','projection':39}]}
+        with patch.object(ai.httpx,'Client') as client:
+            response=client.return_value.__enter__.return_value.post.return_value
+            response.json.return_value={'message':{'content':'[1,0]'},'prompt_eval_count':100,'eval_count':5}
+            answers=ai.request_batch([c,c])
+            self.assertEqual([a['expected_total'] for a in answers],[39,42])
+            self.assertEqual(answers[0]['outlook'],'under')
+            self.assertEqual(answers[1]['outlook'],'over')
+            self.assertEqual(answers[0]['analysis_mode'],'verified_scenario_selection')
+            for invalid in ('[102,0]','[true,0]','[0]'):
+                response.json.return_value={'message':{'content':invalid}}
+                with self.assertRaises(ValueError):ai.request_batch([c,c])
+
+    def test_signal_queue_is_fifo_and_fresh_background_cannot_jump_it(self):
+        now=time.time();c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai,'_INPUTS',{'older':{**c,'source_time':now-70},'newer':c,'background':c}),\
+             patch.object(ai,'_SIGNALLED',{'older':now-10,'newer':now-1}),patch.object(ai,'_RESULTS',{}),\
+             patch.object(ai,'_ATTEMPTS',{}),patch.object(ai,'_RETRY_AT',{}):
+            self.assertEqual([k for k,_ in ai.eligible_queue(now)],['older','newer','background'])
+
     def setUp(self):
         seen=patch.object(ai,'_SIGNAL_IDENTITIES',{})
         seen.start();self.addCleanup(seen.stop)
@@ -26,6 +48,15 @@ class LocalAITests(unittest.TestCase):
         self.assertIsNone(ai.make_context(self.event,self.rows,'2000-01-01T00:00:00+00:00'))
         self.rows[0]['decision']['period']=1
         self.assertIsNone(ai.make_context(self.event,self.rows,self.stamp))
+
+    def test_server_statistics_eligibility_reaches_ai_without_unknown_or_rejected_rows(self):
+        self.event['external_statistics']=[{'metric_key':'turnovers','home':0,'away':2,'calculation_eligible':True},
+            {'metric_key':'fouls','home':4,'away':5,'calculation_eligible':False,'eligible_for_calculation':True},
+            {'metric_key':'assists','home':3,'away':4}]
+        c=ai.make_context(self.event,self.rows,self.stamp)
+        self.assertEqual(len(c['statistics']),1)
+        self.assertEqual(c['statistics'][0]['home'],0)
+        self.assertEqual(c['statistics'][0]['metric_key'],'turnovers')
 
     def test_verified_clock_can_fill_missing_normalized_seconds(self):
         self.event.pop('period_remaining_seconds')

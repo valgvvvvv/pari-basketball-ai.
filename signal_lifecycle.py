@@ -84,7 +84,9 @@ def close(db):
 
 def origin(event):
     keys = ('id', 'team1', 'team2', 'start_time', 'league', 'period_count', 'period_length_seconds')
-    return {key: event.get(key) for key in keys if key in event}
+    result = {key: event.get(key) for key in keys if key in event}
+    result['league'] = event.get('league') or event.get('competitionName') or event.get('league_name')
+    return result
 
 
 def forecast_category(payload):
@@ -277,11 +279,12 @@ def save_result(identity, result):
         old = db.execute('SELECT result FROM messages WHERE id=?', (identity,)).fetchone()
         if old and old[0]:
             previous = json.loads(old[0])
-            if previous.get('state') == 'disputed':
-                return
             previous_basis = previous.get('evidence', {}).get('basis')
             new_basis = result.get('evidence', {}).get('basis')
-            if previous_basis == 'primary_threshold_crossed':
+            if previous.get('state') == 'disputed':
+                if new_basis!='primary_explicit_finished_protocol':return
+                result={**result,'resolved_dispute':previous}
+            elif previous_basis == 'primary_threshold_crossed':
                 if new_basis == 'primary_threshold_crossed' and previous.get('state') == result.get('state'):
                     return
                 if (new_basis in ('primary_completed_period', 'final_protocol_corroborated_by_primary',
@@ -394,7 +397,7 @@ def edited_text(row):
     state = result['state']
     marks = {'won': '✅ ЗАШЁЛ', 'lost': '❌ НЕ ЗАШЁЛ', 'push': '↔️ ВОЗВРАТ',
              'disputed': '⚠️ РЕЗУЛЬТАТ ТРЕБУЕТ ПЕРЕПРОВЕРКИ'}
-    text = clean_text(row['payload']['original_text']).removesuffix('\n⏳ Ожидает подтверждения результата.')
+    text = clean_text(row['payload']['original_text']).removesuffix('\n\n'+signal_footer(row['payload'])).removesuffix('\n⏳ Ожидает подтверждения результата.')
     suffix = '\n\n' + marks[state]
     if state != 'disputed':
         if result.get('evidence', {}).get('basis') == 'primary_threshold_crossed':
@@ -404,7 +407,7 @@ def edited_text(row):
         if row['payload']['signal']['target'] == 'match':
             suffix += '\nПроверено основное время, без ОТ; это исход прогноза, не расчёт ставки с ОТ.'
         suffix += '\nИсточник: ' + result['evidence']['source']
-    return with_ai_text(row,text) + suffix
+    return with_ai_text(row,text) + suffix+'\n\n'+signal_footer(row['payload'])
 
 
 def clean_text(text):
@@ -418,14 +421,42 @@ def clean_text(text):
     return '\n'.join(lines).strip()
 
 
+def match_heading(payload):
+    """Keep the verified competition ahead of teams across message edits."""
+    league = (payload.get('origin') or {}).get('league') or payload.get('league')
+    league = ' '.join(str(league).split()) if league else ''
+    return ('🏀 ' + league + '\n' if league else '') + payload['teams']
+
+
+def signal_footer(payload):
+    league = (payload.get('origin') or {}).get('league') or payload.get('league')
+    league = ' '.join(str(league).split()) if league else 'лига не указана источником'
+    signal = payload.get('signal') or {}
+    elapsed = signal.get('deliveryElapsedSeconds', signal.get('elapsedSeconds'))
+    clock = (f'{int(elapsed)//60}:{int(elapsed)%60:02d}'
+             if isinstance(elapsed, (int, float)) and not isinstance(elapsed, bool)
+             and math.isfinite(elapsed) and elapsed >= 0 else 'не подтверждено')
+    category = forecast_category(payload)
+    label = {'preliminary':'Предварительный сигнал', 'experimental':'Экспериментальный сигнал',
+             'signal':'Сигнал'}[category]
+    return f'{label} · {league} · Q{signal.get("period", "?")} · сыграно {clock} при отправке'
+
+
 def group_text(records):
     """Render a message from immutable forecast rows, never erase old lines."""
     records = sorted(records, key=lambda row: (row['sent_at'], row['id']))
     if len(records) == 1:
-        return edited_text(records[0]) or with_ai_text(records[0],clean_text(records[0]['payload']['original_text']))
+        row=records[0]
+        settled=edited_text(row)
+        if settled:return settled
+        text=clean_text(row['payload']['original_text'])
+        footer='\n\n'+signal_footer(row['payload'])
+        # Do not mass-edit legacy pending receipts just to change formatting.
+        return (with_ai_text(row,text.removesuffix(footer))+footer if text.endswith(footer)
+                else with_ai_text(row,text))
     first = records[0]['payload']
     entry_category=forecast_category(first)
-    header = category_heading(entry_category)+'\n'+first['teams']
+    header = category_heading(entry_category)+'\n'+match_heading(first)
     marks = {'won': '✅ ЗАШЁЛ', 'lost': '❌ НЕ ЗАШЁЛ', 'push': '↔️ ВОЗВРАТ',
              'disputed': '⚠️ Перепроверка', 'pending': '⏳'}
     lines = []
@@ -442,7 +473,13 @@ def group_text(records):
         lines.append(line)
     tail = ''
     import local_ai
-    ai=local_ai.telegram_line(records[-1]['payload'],settled=bool(records[-1].get('result')))
+    # Keep a completed answer when a later quote is still waiting for its own
+    # review. Render against that answer's original line, never relabel it as
+    # agreement with the latest quote or direction.
+    reviewed=[r for r in records if any((r['payload'].get(k) or {}).get('outlook') in ('over','under')
+                                       for k in ('ai_followup','ai_at_send'))]
+    ai_row=reviewed[-1] if reviewed else records[-1]
+    ai=local_ai.telegram_line(ai_row['payload'],settled=bool(ai_row.get('result')))
     if ai:tail='\n\n'+ai
     if any('overtime' in r['payload']['signal'].get('reasonCodes', []) for r in records):
         tail += '\n\nМатч рассчитан без ОТ; для рынка с ОТ не применять.'
@@ -454,7 +491,7 @@ def group_text(records):
         shown.pop(1)
         omitted += 1
     note = f'\nЕщё {omitted} изменений сохранено в отчёте.' if omitted else ''
-    return header+'\n\n'+'\n'.join(shown)+note+tail
+    return header+'\n\n'+'\n'.join(shown)+note+tail+'\n\n'+signal_footer(first)
 
 
 def edit_hash(text):

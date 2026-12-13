@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const core = require("../static/forecast-core.js");
-const priorityFixture={ageSeconds:20,period:4,elapsedSeconds:240,periodLengthSeconds:600,timerVerified:true,scoreValid:true,clockValid:true,
+const priorityFixture={ageSeconds:20,period:4,elapsedSeconds:300,periodLengthSeconds:600,timerVerified:true,scoreValid:true,clockValid:true,
   quarter:{ready:true,preliminary:false,probabilities:[{line:42.5,pOver:.72,pUnder:.28,pPush:0}]},
   match:{ready:true,preliminary:false,probabilities:[{line:180.5,pOver:.25,pUnder:.75,pPush:0}]}};
 assert.equal(core.selectPrioritySignals(priorityFixture).length,0,"uncalibrated forecasts must not become confident signals");
@@ -16,9 +16,9 @@ assert.ok(!reverseScope.find(x=>x.target==='quarter').reasonCodes.includes('cont
 assert.ok(reverseScope.find(x=>x.target==='match').reasonCodes.includes('context'));
 for(const patch of [{ageSeconds:null},{ageSeconds:91},{ageSeconds:-1},{timerVerified:false},{scoreValid:false},{clockValid:false},{period:5}])
   assert.equal(core.selectPrioritySignals({...priorityFixture,...patch}).length,0);
-for(const elapsedSeconds of [239,481])
+for(const elapsedSeconds of [269,441])
   assert.equal(core.selectPrioritySignals({...priorityFixture,elapsedSeconds}).filter(x=>x.target==="quarter").length,0);
-assert.equal(core.evaluateSignals({...priorityFixture,elapsedSeconds:480}).filter(x=>!x.reasonCodes.includes('window')).length,2);
+assert.equal(core.evaluateSignals({...priorityFixture,elapsedSeconds:440}).filter(x=>!x.reasonCodes.includes('window')).length,2);
 assert.equal(core.selectPrioritySignals({...priorityFixture,period:2}).filter(x=>x.target==="match").length,0);
 for(const period of [1,2,3])
   assert.equal(core.selectPrioritySignals({...priorityFixture,period}).filter(x=>x.target==="match").length,0);
@@ -35,6 +35,48 @@ const appSource = fs.readFileSync(require("node:path").join(__dirname, "../stati
 const htmlSource = fs.readFileSync(require("node:path").join(__dirname, "../static/index.html"), "utf8");
 const archivePublisherSource = fs.readFileSync(require("node:path").join(__dirname, "../.github/scripts/publish_daily_archive.py"), "utf8");
 const archiveCollectorSource = fs.readFileSync(require("node:path").join(__dirname, "../.github/scripts/collect_live_with_models.cjs"), "utf8");
+
+// Exercise the actual UI/server-shared orchestration, not just the prior helper.
+const historyFallbackSandbox={
+  window:{PARIForecastCore:{...core,historicalPeriodContext:()=>({ready:true,
+    policy:'pari-compatible-period-moments-v1',alpha:40,beta:10,periodLengthSeconds:600})}},
+  findLivePeriod:()=>1,findLiveScore:()=>[10,10],validateScoreTimeline:()=>({valid:true}),
+  inferPeriodLengthForForecast:()=>({seconds:600,periods:4}),findPeriodLengthSeconds:()=>600,
+  findLiveClock:()=> '09:00',currentQuarterScore:()=>({pair:[10,10]}),
+  liveShootingContext:()=>({}),liveTempoDynamics:()=>({applied:false,reason:'no trajectory'}),
+  scoringRegime:()=>({available:false})
+  ,calculationStatRows:()=>[]
+};
+vm.runInNewContext(appSource.slice(appSource.indexOf('function automaticQuarterForecast('),
+  appSource.indexOf('let userScrollIntentVersion'))+';this.forecast=automaticQuarterForecast;',historyFallbackSandbox);
+const earlyWithHistory=historyFallbackSandbox.forecast({id:'history-opening'});
+assert.equal(earlyWithHistory.ready,true,'history must be evaluated before the opening-minute refusal');
+assert.equal(earlyWithHistory.history_model.ready,true);
+assert.equal(earlyWithHistory.data_quality.mode,'score_clock_team_history');
+assert.ok(earlyWithHistory.projection<150,'20-point opening minute must be shrunk by the historical prior');
+assert.equal(earlyWithHistory.ensemble.components.length,1,'fallback history must not be double weighted');
+assert.ok(earlyWithHistory.ensemble.excluded.includes('history_already_in_baseline'));
+assert.equal(earlyWithHistory.preliminary,true,'historical support does not certify accuracy');
+historyFallbackSandbox.window.PARIForecastCore.historicalPeriodContext=()=>({ready:false,reason:'unverified'});
+assert.equal(historyFallbackSandbox.forecast({id:'no-history-opening'}).ready,false,
+  'missing or incompatible history must retain the early-time guard');
+
+const markRows=[['free_throws_made',2,2],['two_pointers_made',3,3],['three_pointers_made',0,0]]
+  .map(([metric_key,home,away])=>({metric_key,home,away,period:1,calculation_eligible:true}));
+const marks=core.scoringMarkContext(markRows,16,1);
+assert.equal(marks.ready,true);
+assert.equal(core.scoringMarkContext(markRows,17,1).ready,false);
+assert.equal(core.scoringMarkContext(markRows.map(r=>({...r,calculation_eligible:false})),16,1).ready,false);
+assert.equal(core.scoringMarkContext(markRows,16,2).ready,false);
+const markPosterior=core.quarterPosterior({current:16,elapsedSeconds:300,periodLengthSeconds:600,completedQuarterTotals:[]});
+const unmarked=core.simulateQuarter(markPosterior,[{line:40.5}]);
+const marked=core.simulateQuarter({...markPosterior,scoringMarks:marks.marks},[{line:40.5}]);
+assert.ok(Math.abs(marked.mu-unmarked.mu)<1e-10,'shot types change uncertainty, not the expected score by magic');
+assert.ok(marked.variance>unmarked.variance,'multi-point scoring increases process uncertainty');
+assert.ok(marked.probabilities[0].pOver>unmarked.probabilities[0].pOver,'under-tail certainty must reflect multi-point baskets');
+const marksPool=core.combineQuarterDistributions({posterior:{...markPosterior,scoringMarks:marks.marks},lines:[{line:40.5}]});
+assert.ok(Math.abs(marksPool.projection-markPosterior.projection)<1e-8,'compound PMF mean must reconcile the posterior');
+assert.ok(Math.abs(marksPool.variance-marked.variance)<1e-7,'exact PMF second moment must reconcile reported variance');
 
 const earlyQ3 = core.quarterPosterior({
   current: 1, elapsedSeconds: 63, periodLengthSeconds: 600,
@@ -199,7 +241,7 @@ assert.equal(JSON.parse(historyStore.get('pari-analysis-history-v1')).length,1,'
 historySandbox.saveAnalysisHistory({...historyEvent,feed_checked_at_utc:'2026-12-02T10:00:05Z'},[10,9],1,'05:00',null,null);
 assert.equal(JSON.parse(historyStore.get('pari-analysis-history-v1')).length,2,'a new source observation remains append-only even with the same score');
 assert.ok(appSource.includes('forecastStatus:estimate||quarter?.ready?"calculated":"not_available"'), "history must distinguish snapshot from forecast availability");
-assert.ok(htmlSource.includes("20261212-lifecycle-repair-v42"), "readiness fix must bump frontend cache");
+assert.ok(htmlSource.includes("20261213-scenario-ai-v43"), "readiness fix must bump frontend cache");
 assert.ok(!htmlSource.includes('id="archive"')&&!htmlSource.includes('id="history"'), 'removed archive panels must stay absent');
 assert.ok(archivePublisherSource.startsWith("import hashlib"), "permanent archive publisher must import hashlib before calculating checksums");
 assert.ok(archiveCollectorSource.includes("contract.snapshot_id = row.snapshot_id") && archiveCollectorSource.includes("contract.contract_id = crypto.createHash"), "all prediction blocks from one source update must share snapshot_id; target identity uses contract_id");
@@ -208,7 +250,7 @@ assert.ok(!archiveCollectorSource.includes("window.automaticForecast") && archiv
 assert.ok(archiveCollectorSource.includes("result.source_checked_at_utc || row.captured_at_utc") && archiveCollectorSource.includes("String(row.score || \"\"),"), "archive snapshot IDs must use the same source timestamp, score, period and clock key as the UI");
 assert.ok(archiveCollectorSource.includes("source_event_snapshot: JSON.parse(JSON.stringify(rawEvent))") && archiveCollectorSource.includes("model_versions:"), "archive must preserve immutable raw source event and method versions separately from forecasts");
 assert.ok(appSource.includes("Применимо: ") && appSource.includes("рассчитано сейчас:"), "registry must show factual tool counts");
-assert.ok(htmlSource.includes("20261212-lifecycle-repair-v42"), "frontend cache must be bumped after display fixes");
+assert.ok(htmlSource.includes("20261213-scenario-ai-v43"), "frontend cache must be bumped after display fixes");
 assert.ok(appSource.includes("Историческая проверка прежних ориентиров") && appSource.includes("описательный разбор старой выборки"), "historical signal outcomes must be shown with a non-validation warning");
 assert.ok(!appSource.includes("Сценарные оценки "), "research cards must not present uncalibrated scenario percentages as confidence");
 assert.ok(appSource.includes("const qLines=") && !appSource.includes("qLines+="), "quarter forecast text must be immutable after declaration");
@@ -271,8 +313,8 @@ assert.equal(runtimeSandbox.findLiveClock(stoppedTimer),"05:00","wall time must 
 assert.equal(runtimeSandbox.findLiveClock({...stoppedTimer,clock_integrity:{valid:false}}),null,"integrity gates apply before all fallback branches");
 const highlightSource=appSource.slice(appSource.indexOf("function quarterHighlightInfo("),appSource.indexOf("function prioritySignals("));
 vm.runInNewContext(highlightSource+";this.highlight=quarterHighlightInfo",runtimeSandbox);
-assert.equal(runtimeSandbox.highlight({period:3,clock:"06:00",period_length_seconds:600}).elapsed,240);
-assert.equal(runtimeSandbox.highlight({period:3,clock:"02:00",period_length_seconds:600}).elapsed,480);
+assert.equal(runtimeSandbox.highlight({period:3,clock:"05:30",period_length_seconds:600}).elapsed,270);
+assert.equal(runtimeSandbox.highlight({period:3,clock:"02:40",period_length_seconds:600}).elapsed,440);
 assert.equal(runtimeSandbox.highlight({period:3,clock:"06:01",period_length_seconds:600}),null);
 assert.equal(runtimeSandbox.highlight({period:2,clock:"15:00",period_length_seconds:1200,period_count:2}),null,"a half is not a quarter-window candidate");
 const prioritySandbox={window:{PARIForecastCore:core},isTwentyMinuteHalves:()=>false,findLiveClock:e=>e.clock,
@@ -370,7 +412,7 @@ assert.equal(mcResult.momentum,20);
 assert.equal(mcResult.research_scheme,true);
 assert.ok(htmlSource.indexOf("forecast-core.js") < htmlSource.indexOf("app.js"),
   "the tested forecast core must load before the UI code");
-assert.ok(htmlSource.includes("20261212-lifecycle-repair-v42"), "forecast core cache must be refreshed with model changes");
+assert.ok(htmlSource.includes("20261213-scenario-ai-v43"), "forecast core cache must be refreshed with model changes");
 assert.ok(appSource.includes("market.prices.push"), "quarter market prices must preserve both factor IDs");
 assert.ok(appSource.includes('outcomeStatus:"unresolved"'), "unconfirmed history outcomes must not be shown as settled");
 assert.ok(appSource.includes('overtime_policy:"not_included_market_rule_unverified"'), "regulation-only forecasts must not imply overtime inclusion");

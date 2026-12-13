@@ -35,6 +35,52 @@ def event(period=3):
 
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_received_ai_answer_survives_later_pending_quote(self):
+        import local_ai
+        first=card(identity='ai-first');first['ai_at_send']={'status':'shadow','period':2,'line':44.5,
+            'outlook':'under','expected_total':39,'source_time':life.now_ts(),'clock':'05:00'}
+        life.register(first,901,signals.message_for(first),life.now_ts()-60)
+        second=card(identity='ai-second',line=45.5);second['ai_at_send']={'status':'pending'}
+        life.register(second,901,signals.message_for(second),life.now_ts()-30)
+        text=life.group_text(life.rows())
+        self.assertIn('ориентир 39.0',text)
+        self.assertNotIn('не получен',text)
+        self.assertNotIn('ожидает анализа',text)
+        self.assertIn('ТМ 44.5',text)
+
+    async def test_league_and_entry_clock_survive_ai_group_and_result_updates(self):
+        first=card(identity='league-first');first['origin']['league']='Женский кубок Азии'
+        first['calculation_only']=True
+        first['signal']['deliveryElapsedSeconds']=275
+        text=signals.message_for(first)
+        self.assertIn('Женский кубок Азии\nА — Б',text)
+        footer='Предварительный сигнал · Женский кубок Азии · Q2 · сыграно 4:35 при отправке'
+        self.assertTrue(text.endswith(footer))
+        life.register(first,901,text,life.now_ts()-60)
+        records=life.rows()
+        self.assertTrue(life.group_text(records).endswith(footer))
+        records[0]['result']={'state':'won','score':[20,20],'total':40,'evidence':{'source':'PARI'}}
+        self.assertTrue(life.group_text(records).endswith(footer))
+        second=card(identity='league-second',line=45.5);second['origin']=first['origin'];second['calculation_only']=True
+        life.register(second,901,signals.message_for(second),life.now_ts()-30)
+        self.assertTrue(life.group_text(life.rows()).endswith(footer))
+        self.assertIn('лига не указана источником',life.signal_footer(card()))
+        self.assertEqual(life.origin({'competitionName':'Кубок'})['league'],'Кубок')
+
+    async def test_only_explicit_primary_final_resolves_dispute_and_keeps_correction_history(self):
+        row=self.save(card(identity='dispute-final'))
+        first={'score':[20,18],'source':'PARI','basis':'primary_completed_period'}
+        life.save_result(row['id'],life.result_for(row,first))
+        corrected={**first,'score':[22,18]}
+        life.save_result(row['id'],life.result_for(row,corrected))
+        self.assertEqual(life.rows()[0]['result']['state'],'disputed')
+        life.save_result(row['id'],life.result_for(row,{**corrected,'basis':'final_protocol_corroborated_by_primary'}))
+        self.assertEqual(life.rows()[0]['result']['state'],'disputed')
+        life.save_result(row['id'],life.result_for(row,{**corrected,'basis':'primary_explicit_finished_protocol'}))
+        saved=life.rows()[0]['result']
+        self.assertEqual(saved['total'],40)
+        self.assertEqual(saved['resolved_dispute']['state'],'disputed')
+
     async def test_saved_later_period_replays_without_treating_stale_live_as_fresh(self):
         self.save(card(identity='replay'))
         historical=event();historical['feed_checked_at_utc']=datetime.fromtimestamp(life.now_ts()-600,timezone.utc).isoformat()

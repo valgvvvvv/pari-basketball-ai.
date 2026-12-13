@@ -133,6 +133,11 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_error_reason_is_actionable_without_echoing_secret_text(self):
+        error=signals.TelegramAPIError(400,'Bad Request: message to edit not found private-secret')
+        self.assertEqual(error.kind,'message_not_found')
+        self.assertNotIn('private-secret',str(error))
+
     async def test_shared_connection_and_rate_limit_no_secret_in_errors(self):
         client=Mock(is_closed=False)
         client.post=AsyncMock(side_effect=[

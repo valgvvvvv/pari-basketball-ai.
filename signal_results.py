@@ -211,7 +211,7 @@ def final_evidence(row, result, primary):
 
 def select_result_events(records,batch_ids,limit=12):
     global _CURSOR,_RECHECK_CURSOR
-    pending=list(dict.fromkeys(r['payload']['event'] for r in records if not r.get('result')))
+    pending=list(dict.fromkeys(r['payload']['event'] for r in records if not r.get('result') or r['result'].get('state')=='disputed'))
     reviews=list(dict.fromkeys(r['payload']['event'] for r in records if r['payload']['event'] not in pending))
     priority=[i for i in pending if i in batch_ids][:min(4,limit)]
     rest=[i for i in pending if i not in priority]
@@ -228,7 +228,7 @@ def select_result_events(records,batch_ids,limit=12):
 
 
 async def check_finals():
-    all_pending = [r for r in life.rows() if (not r.get('result') or
+    all_pending = [r for r in life.rows() if (not r.get('result') or r['result'].get('state')=='disputed' or
         r['result'].get('evidence', {}).get('basis') == 'primary_completed_period')]
     records = [r for r in all_pending if 0 <= life.now_ts()-r['sent_at'] < 30*86400]
     diagnostics = {'pending_total': len(all_pending), 'eligible_30d': len(records),

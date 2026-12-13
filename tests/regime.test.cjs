@@ -7,6 +7,13 @@ function input(totals){return {nowMs:now,period:4,periodLengthSeconds:600,timerV
  score:[Math.floor(total/2),Math.ceil(total/2)]}))};}
 const rising=input([100,100,100,100,100,100,100,106,112,118,124,130,136]);
 const rise=core.detectScoringRegime(rising);assert.equal(rise.status,'rising');assert.equal(rise.metric,'scoring_only');assert.equal(rise.calibrated,false);
+const sparse={...rising,snapshots:Array.from({length:6},(_,i)=>({period:4,
+  captured_at:new Date(now-(5-i)*40000).toISOString(),clock:`${Math.floor((600-i*40)/60)}:${String((600-i*40)%60).padStart(2,'0')}`,
+  score:[50+i*2,50+i*2]}))};
+const sparseRegime=core.detectScoringRegime(sparse);
+assert.equal(sparseRegime.available,true,'observed 40-second sampling can supply two disjoint windows');
+assert.equal(sparseRegime.previousWindowSeconds,80);
+assert.equal(sparseRegime.recentWindowSeconds,80);
 const falling=core.detectScoringRegime(input([100,106,112,118,124,130,136,136,136,136,136,136,136]));assert.equal(falling.status,'falling');
 assert.equal(core.detectScoringRegime(input(Array.from({length:13},(_,i)=>100+i*2))).status,'stable');
 assert.equal(core.detectScoringRegime({...rising,timerVerified:false}).available,false);

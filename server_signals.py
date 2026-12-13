@@ -20,7 +20,9 @@ from runtime_logging import emit_diagnostic
 logging.getLogger('httpx').setLevel(logging.WARNING)
 STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempdir()) / 'pari_signal_state.sqlite3')))
 INTERVAL_SECONDS = 5
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-08-new-signal-ai-v18',
+QUARTER_SIGNAL_START_SECONDS = 270
+QUARTER_SIGNAL_END_SECONDS = 440
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-13-fifo-scenario-ai-v19',
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
 LOCK = asyncio.Lock()
@@ -60,12 +62,24 @@ _TELEGRAM_CLIENT = None
 _TELEGRAM_LOOP = None
 _TELEGRAM_RETRY_UNTIL = 0
 _TELEGRAM_TEXT_VERIFIED = set()
+_EDIT_RETRY_AT = {}
 
 
 class TelegramRetryAfter(RuntimeError):
     def __init__(self, seconds):
         self.retry_after = seconds
         super().__init__('Telegram rate limit; retry scheduled')
+
+
+class TelegramAPIError(RuntimeError):
+    def __init__(self,code,description):
+        value=str(description or '').lower()
+        self.code=code
+        self.kind=next((kind for phrase,kind in (
+            ('message to edit not found','message_not_found'),('message can\'t be edited','message_not_editable'),
+            ('message cannot be edited','message_not_editable'),('chat not found','chat_not_found'),
+            ('bot was blocked','bot_blocked'),('message is too long','text_too_long')) if phrase in value),'unknown_rejection')
+        super().__init__(f'Telegram API rejected request ({code}: {self.kind})')
 
 
 async def close_transport():
@@ -90,8 +104,8 @@ def notification_mode():
     return 'signals_and_site_calculations' if os.environ.get('SIGNAL_SITE_CALCULATIONS_ENABLED')=='1' else 'validated_only'
 
 
-def notification_policy_allows(card):
-    """Allow only verified quarter signals in the agreed 4-8 minute window."""
+def notification_policy_allows(card,for_delivery=False):
+    """Quarter entries only during played 4:30–7:20, including queue age."""
     signal = card.get('signal') or {}
     target = signal.get('target')
     period = signal.get('period')
@@ -107,9 +121,18 @@ def notification_policy_allows(card):
             not math.isfinite(origin_length) or length != origin_length or
             elapsed < 0 or elapsed >= length):
         return False
-    return (target == 'quarter' and period_count == 4 and length in (600, 720) and
+    allowed=(target == 'quarter' and period_count == 4 and length in (600, 720) and
             isinstance(period, int) and not isinstance(period, bool) and 1 <= period <= 4 and
-            4 * 60 <= elapsed <= 8 * 60)
+            QUARTER_SIGNAL_START_SECONDS <= elapsed <= QUARTER_SIGNAL_END_SECONDS)
+    if not allowed or not for_delivery:return allowed
+    entry=card.get('entry_state')or{}
+    observed=entry.get('checked_at_utc') or entry.get('feed_checked_at_utc') or (signal.get('market')or{}).get('quotedAtUtc')
+    if observed and entry.get('timer_paused') is not True:
+        try:age=time.time()-lifecycle.stamp(observed)
+        except (ValueError,TypeError,OverflowError):return False
+        # Conservative upper bound: a queue delay cannot extend the window.
+        if not math.isfinite(age) or age<0 or elapsed+age>QUARTER_SIGNAL_END_SECONDS:return False
+    return True
 
 
 def experimental_cards(result):
@@ -249,15 +272,15 @@ def notification_cards(result):
         'incomplete_statistics_rejected':incomplete,
         'preliminary_delivery_enabled':observation_enabled,
         'calculation_observations_blocked':blocked_observations,
-        'policy': 'quarter_4_to_8_minutes_only',
+        'policy': 'quarter_4m30s_to_7m20s_only',
     }
     return confirmed+observations
 
 def message_for(card):
     ai_note=local_ai.telegram_line(card)
     if not card.get('experimental'):
-        return lifecycle.clean_text('🔔 Сигнал\n' + card['teams'] + '\n' + card['label'] + '\n' + card['context'] +
-                ('\n'+ai_note if ai_note else '')+'\n\nДетектор сервера · оценка модели не калибрована.\nhttps://pari-basketball-ai.onrender.com/')
+        return lifecycle.clean_text('🔔 Сигнал\n' + lifecycle.match_heading(card) + '\n' + card['label'] + '\n' + card['context'] +
+                ('\n'+ai_note if ai_note else '')+'\n\nДетектор сервера · оценка модели не калибрована.\nhttps://pari-basketball-ai.onrender.com/')+'\n\n'+lifecycle.signal_footer(card)
     signal = card['signal']
     target = ('Матч · основное время' if signal['target'] == 'match' else
               'Тайм ' + str(signal['period']) if signal['target'] == 'half' else 'Четверть Q' + str(signal['period']))
@@ -289,14 +312,14 @@ def message_for(card):
     composition='Компоненты: '+', '.join(str(x.get('label')or x.get('family')) for x in components) if components else ''
     review=card.get('delivery_review')or{}
     comparison_note='Обучаемая модель расходится с направлением.' if review.get('challenger_disagrees') else ''
-    return lifecycle.clean_text((heading + card['teams'] + '\n' + label +
+    return lifecycle.clean_text((heading + lifecycle.match_heading(card) + '\n' + label +
             '\n' + stability_note + ('\n' + probability_note if probability_note else '') +
             ('\n'+composition if composition else '')+('\n'+comparison_note if comparison_note else '')+
             '\n' + card.get('context', '') +
             market_note + ('\n'+ai_note if ai_note else '') +
             '\nИзменение линии — обновление наблюдения, а не новый вход.' +
             '\n\nПредварительное направление. Вероятность и преимущество не подтверждены независимой проверкой.' +
-            '\nhttps://pari-basketball-ai.onrender.com/\n⏳ Ожидает подтверждения результата.'))
+            '\nhttps://pari-basketball-ai.onrender.com/\n⏳ Ожидает подтверждения результата.'))+'\n\n'+lifecycle.signal_footer(card)
 
 
 _STATE_DB_INIT_LOCK = threading.Lock()
@@ -379,9 +402,9 @@ async def telegram(method, **payload):
         if not data.get('ok'):
             if method == 'editMessageText' and 'message is not modified' in str(data.get('description', '')).lower():
                 return {'unchanged': True}
-            raise RuntimeError('Telegram API rejected request')
+            raise TelegramAPIError(data.get('error_code',response.status_code),data.get('description'))
         return data['result']
-    except TelegramRetryAfter:
+    except (TelegramRetryAfter,TelegramAPIError):
         raise
     except Exception:
         # Never include an HTTP exception or a token-bearing request URL.
@@ -432,7 +455,7 @@ async def deliver(cards, current_only=False):
             # of reopening and rereading SQLite for every Telegram card.
             records = await asyncio.to_thread(lifecycle.rows)
             for card in cards:
-                if not notification_policy_allows(card):
+                if not notification_policy_allows(card,for_delivery=True):
                     signal = card.get('signal') or {}
                     origin = card.get('origin') or {}
                     reason = ('period_count' if origin.get('period_count') != 4 else
@@ -503,17 +526,24 @@ async def deliver(cards, current_only=False):
                 # A new quarter/target needs a new Telegram push. Only quote updates
                 # within the same exposure edit their existing message.
                 previous = [r for r in records if exposure_key(r['payload']) == exposure_key(card)]
+                if not notification_policy_allows(card,for_delivery=True):
+                    decision['state']='outside_quarter_window_after_queue'
+                    continue
                 root = min(previous, key=lambda r: r['sent_at']) if previous else None
                 card = {**card, 'update': bool(previous) or get(db, 'exposure:' + exposure_key(card)) == '1'}
                 card={**card,'ai_at_send':local_ai.for_signal(card,prioritize=not card['update'])}
                 sent_at = time.time()
+                entry = card.get('entry_state') or {}
+                observed = entry.get('checked_at_utc') or entry.get('feed_checked_at_utc') or (card['signal'].get('market') or {}).get('quotedAtUtc')
+                age = max(0, sent_at-lifecycle.stamp(observed)) if observed and entry.get('timer_paused') is not True else 0
+                card = {**card, 'signal': {**card['signal'], 'deliveryElapsedSeconds': card['signal']['elapsedSeconds']+age}}
                 rendered = None
                 message_text = message_for(card)
                 try:
                     audit_delivery(card, 'attempt')
                     if root:
                         candidate = {'id': card['forecast_id'], 'sent_at': sent_at,
-                                     'payload': {'teams': card['teams'], 'signal': card['signal'],
+                                     'payload': {'teams': card['teams'], 'signal': card['signal'], 'origin':card.get('origin', {}),
                                                  'original_text': message_text,'ai_at_send':card['ai_at_send']}, 'result': None}
                         shared = [r for r in records if r['message_id'] == root['message_id']]
                         rendered = lifecycle.group_text(shared+[candidate])
@@ -691,7 +721,7 @@ def queue_notifications(data, result=None):
         entry = {k:deepcopy(event.get(k)) for k in ('score','clock','period','period_scores','period_count','period_length_seconds',
                     'period_elapsed_seconds','period_remaining_seconds','match_elapsed_seconds','clock_source','score_source',
                     'feed_checked_at_utc','statistics_quality','statistics_source','external_statistics','period_statistics',
-                    'timer_semantics_verified','timer_interpretation_status')}
+                    'timer_semantics_verified','timer_interpretation_status','timer_paused','timer_state')}
         entry['checked_at_utc'] = data.get('checked_at_utc')
         history=event.get('team_history')or{}
         if history.get('source')=='PARI-SSIS' and history.get('event_iid'):
@@ -817,6 +847,7 @@ async def results_once():
             expected_hash = lifecycle.edit_hash(text)
             verification_key = (os.environ.get('SIGNAL_LIFECYCLE_PATH', ''),
                                 message_id, expected_hash)
+            if _EDIT_RETRY_AT.get(verification_key,0)>time.time():continue
             hash_matches = all(row.get('edited_hash') == expected_hash for row in group)
             needs_verification = (any(row.get('result') for row in group)
                                   and verification_key not in _TELEGRAM_TEXT_VERIFIED)
@@ -831,12 +862,22 @@ async def results_once():
                                message_id=message_id, text=text,
                                link_preview_options={'is_disabled': True})
             except Exception as exc:
+                if isinstance(exc,TelegramRetryAfter):
+                    edit_failed=True
+                    STATUS['result_edit_error']='Telegram rate limit; retry scheduled'
+                    break
                 # Telegram returns 400 when the current message already has
                 # exactly this text. Treat that idempotent no-op as success so
                 # stale local hashes after checkpoint restore do not retry forever.
                 if 'message is not modified' not in str(exc).lower() and 'message not modified' not in str(exc).lower():
                     edit_failed = True
-                    STATUS['result_edit_error'] = 'Telegram edit failed; retry scheduled'
+                    kind=getattr(exc,'kind',type(exc).__name__)
+                    STATUS['result_edit_error'] = 'Telegram edit failed: '+kind
+                    failures=STATUS.setdefault('result_edit_failures',{})
+                    failures[str(message_id)]={'kind':kind,'code':getattr(exc,'code',None)}
+                    if len(failures)>50:failures.pop(next(iter(failures)))
+                    if kind in ('message_not_found','message_not_editable'):
+                        _EDIT_RETRY_AT[verification_key]=time.time()+3600
                     # A restored checkpoint may contain an old/deleted Telegram
                     # message that can no longer be edited.  It must not consume
                     # the bounded verification budget on every pass and starve
@@ -847,6 +888,8 @@ async def results_once():
                     if needs_verification and hash_matches:
                         _TELEGRAM_TEXT_VERIFIED.add(verification_key)
                     continue
+            _EDIT_RETRY_AT.pop(verification_key,None)
+            STATUS.get('result_edit_failures',{}).pop(str(message_id),None)
             for row in group:
                 await asyncio.to_thread(lifecycle.mark_edited, row['id'], text)
             _TELEGRAM_TEXT_VERIFIED.add(verification_key)

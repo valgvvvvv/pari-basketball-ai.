@@ -458,7 +458,14 @@ function parseStatCount(value){
   return single?{value:Number(text),attempts:null}:null;
 }
 function calculationStatRows(ev,period=null){
-  const rows=period==null?(ev?.external_statistics||[]):(ev?.period_statistics||[]).filter(r=>Number(r.period)===Number(period));
+  const rows=period==null?(ev?.external_statistics||[]):[
+    ...(ev?.period_statistics||[]).filter(r=>Number(r.period)===Number(period)),
+    // During Q1 the match and period horizons are identical. A verified
+    // match-scoped boxscore is therefore usable even if no Q1 copy is sent.
+    ...(Number(period)===1&&Number(ev?.period)===1?(ev?.external_statistics||[])
+      .filter(r=>r.target!=='period'&&r.target_period==null&&r.period==null)
+      .map(r=>({...r,period:1,target:'period',target_period:1,period_scope_derived:'first_period_equals_match'})):[])
+  ];
   const sourceRank=r=>({'PARI':4,'PARI-PBP':4,'PARI-SSIS':4,'SofaScore':3,'SportScore':2,'derived':1}[r.source]||0);
   return rows.filter(r=>{
     if(!r||r.calculation_eligible===false)return false;
@@ -1249,7 +1256,7 @@ function quarterHighlightInfo(ev){
   const remaining=Number(match[1])*60+Number(match[2]);
   if(remaining>length)return null;
   const elapsed=length-remaining;
-  if(period>4||elapsed<240||elapsed>480)return null;
+  if(period>4||elapsed<270||elapsed>440)return null;
   return {period,elapsed,minute:Math.floor(elapsed/60),second:elapsed%60};
 }
 function periodHighlightInfo(ev){
@@ -1270,7 +1277,7 @@ function regimeMarkup(ev){
   const r=scoringRegime(ev);
   const labels={rising:"Резкий рост результативности",falling:"Резкое снижение результативности",burst:"Короткий всплеск / провал",stable:"Резкого изменения не обнаружено"};
   return '<p class="muted"><b>Динамика:</b> '+escapeHtml(r.available?labels[r.status]:r.reason)+
-    (r.available?' · '+r.previousRate.toFixed(1)+' → '+r.recentRate.toFixed(1)+' очка/мин · два окна по 90 с':'')+
+    (r.available?' · '+r.previousRate.toFixed(1)+' → '+r.recentRate.toFixed(1)+' очка/мин · окна '+r.previousWindowSeconds+'/'+r.recentWindowSeconds+' с':'')+
     '. Владения по этим снимкам не подтверждены; это изменение набора очков, а не доказанное изменение темпа атак.</p>';
 }
 function forecastSensitivity(ev,forecast,quarter){
@@ -1341,6 +1348,7 @@ function signalEvaluations(ev,forecast,quarterForecast){
     clockValid:ev?.clock_integrity?.valid!==false&&!!findLiveClock(ev),
     scoreValid:validateScoreTimeline(ev,findLiveScore(ev),findLivePeriod(ev)).valid,
     [periodTarget]:{...calculationDataStatus(quarterForecast,periodTarget),ensemble:quarterForecast.ensemble,
+      scoringMarksUsed:quarterForecast.scoring_marks?.ready===true,
       confirmationProjection:quarterForecast.possession_projection,
       historicalProjection:quarterForecast.history_model?.ready?quarterForecast.history_model.projection:null,
       statisticsReady:required.every(k=>periodMetrics.has(k))&&!(ev.statistics_quality?.conflicts||[]).length,
@@ -1776,8 +1784,6 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     ...(canUseAggregatePrior?{priorPoints:aggregatePriorPoints,priorExposureSeconds:aggregatePriorExposureSeconds,priorQuarterCount:Number(period)-1}:{})
   });
   if(posterior?.ready){posterior.periodTarget=target;posterior.completedQuarterNumbers=previousQuarterEntries.map(x=>x.period);posterior.completedQuarterTotals=previousQuarterTotals;posterior.priorIsAggregate=!!canUseAggregatePrior;}
-  if(!posterior?.ready)
-    return {ready:false,reason:posterior?.reason||"недостаточно данных для оценки четверти"};
   const historyContext=window.PARIForecastCore.historicalPeriodContext(ev,period);
   let historyModel={ready:false,reason:historyContext.reason};
   if(historyContext.ready){
@@ -1787,6 +1793,26 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     const distribution=window.PARIForecastCore.simulateQuarter(historyPosterior,quarterLines);
     if(distribution)historyModel={...distribution,posterior:historyPosterior,ready:true,projection:historyPosterior.projection,context:historyContext,
       status:'shadow',calibrated:false,policy:'pari-history-gamma-context-v1'};
+  }
+  // A verified historical prior can support the opening minutes even when
+  // score/clock alone cannot. Do not return before evaluating that input.
+  if(!posterior?.ready&&historyModel.ready){
+    posterior=historyModel.posterior;
+    posterior.periodTarget=target;
+    posterior.completedQuarterNumbers=previousQuarterEntries.map(x=>x.period);
+    posterior.completedQuarterTotals=previousQuarterTotals;
+    posterior.priorIsAggregate=!!canUseAggregatePrior;
+  }
+  if(!posterior?.ready)
+    return {ready:false,reason:posterior?.reason||"недостаточно данных для оценки четверти"};
+  const scoringMarks=window.PARIForecastCore.scoringMarkContext(calculationStatRows(ev,period),current,period);
+  if(scoringMarks.ready){
+    posterior.scoringMarks=scoringMarks.marks;
+    if(historyModel.ready){
+      historyModel.posterior.scoringMarks=scoringMarks.marks;
+      const marked=window.PARIForecastCore.simulateQuarter(historyModel.posterior,quarterLines);
+      if(marked)Object.assign(historyModel,marked);
+    }
   }
   projection=posterior.projection;
   source=posterior.method+" · "+posterior.quality;
@@ -1843,8 +1869,9 @@ function automaticQuarterForecast(ev,matchForecast=null) {
   const quarterPbp=ev?.play_by_play||ev?.external_live?.play_by_play;
   const quarterPbpCount=Array.isArray(quarterPbp)?quarterPbp.length:0;
   const quarterPriorCount=previousQuarterTotals.length;
-  const quarterMode=quarterPriorCount>0||canUseAggregatePrior?"score_clock_period_results":"score_clock_only";
-  const quarterModeLabel=quarterMode==="score_clock_period_results"?"счёт, время и результаты периодов":"только счёт и время";
+  const quarterMode=quarterPriorCount>0||canUseAggregatePrior?"score_clock_period_results":historyModel.ready?"score_clock_team_history":"score_clock_only";
+  const quarterModeLabel=(quarterMode==="score_clock_period_results"?"счёт, время и результаты периодов":quarterMode==="score_clock_team_history"?"счёт, время и история команд":"только счёт и время")+
+    (historyModel.ready&&quarterMode!=="score_clock_team_history"?" · история команд":"");
   const quarterQuality={mode:quarterMode,modeLabel:quarterModeLabel,
     statisticsAvailable:qAvailable,statisticsExpected:qExpected,playByPlayEvents:quarterPbpCount,
     scoreSource:ev?.score_source||ev?.external_live?.score_source||"не указан",
@@ -1863,7 +1890,7 @@ function automaticQuarterForecast(ev,matchForecast=null) {
     preliminary,context_factors:[source,combined?.ensemble.active?"Процент получен из общей смеси; калибровка и веса не проверены":"Доступна только исходная модель Gamma-Poisson",...(quarterDynamics.applied?["диагностика темпа "+(quarterDynamics.rolling?"по окну 3–5 мин":"по периодам")+" · изменение "+quarterDynamics.rawChange.toFixed(1)+"%"]:["динамика не получена: "+quarterDynamics.reason]),...(Number.isFinite(possessionQuarterProjection)?["числовой прогноз владений включён в смесь распределений"]:[])],
     possession_model:possessionModel, possession_projection:possessionQuarterProjection,
     base_model:baselineModel,ensemble:combined?.ensemble||null,
-    statistics_adjustment:quarterStatsAdjustment,tempo_dynamics:quarterDynamics,posterior,history_model:historyModel,distribution:poisson.distribution};
+    scoring_marks:scoringMarks,statistics_adjustment:quarterStatsAdjustment,tempo_dynamics:quarterDynamics,posterior,history_model:historyModel,distribution:poisson.distribution};
 }
 let userScrollIntentVersion = 0;
 for (const eventName of ["wheel","touchstart","touchmove"]) {
@@ -2124,7 +2151,7 @@ async function refreshLiveMatches() {
           const signalTag=signals.map(s=>'<span class="priority-signal">★ '+escapeHtml(priorityLabel(s))+'</span>').join("");
           for(const s of signals)priorityCards.push({ev,signal:s,teams});
           const researchTag=research.length?'<span class="research-signal">◉ Направление прошло сценарии риска · точность не проверена</span>':"";
-          const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4–8 минут Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
+          const highlightTag=signalTag+researchTag+(quarterHighlight?'<span class="quarter-window-note">Окно '+(quarterHighlight.half?'8–16 минут · тайм ':'4:30–7:20 Q')+quarterHighlight.period+' · прошло '+quarterHighlight.minute+':'+String(quarterHighlight.second).padStart(2,"0")+'</span>':"");
           const aiTag=window.PARILearning?.cardSummary?window.PARILearning.cardSummary(ev):'';
           const combinedTag=window.PARILearning?.combinedCardSummary?window.PARILearning.combinedCardSummary(evaluations,ev,{quarter:quarterForecast,match:forecast}):'';
           return {rank:sortRank,html:'<button type="button" class="live-match'+(signals.length?' live-match-priority':research.length?' live-match-research':'')+'" data-event-id="' + escapeHtml(ev.id) + '">' +
@@ -2150,7 +2177,7 @@ async function refreshLiveMatches() {
         prioritySignalsExpiresAt=visibleCards.length?Math.min(...visibleCards.map(x=>Date.parse(x.ev.feed_checked_at_utc)+90000)):0;
         const summary=window.PARIForecastCore.summarizeSignals(allEvaluations);
         priorityPanel.innerHTML='<h3>Сигналы и кандидаты для наблюдения</h3><p class="muted">Уверенных: '+priorityCards.length+
-          ' · исследовательских ориентиров: '+researchCards.length+'. Матч: Q4 после 2:00; четверть: 4–8 минута. Порог 65% сохранён.</p>'+
+          ' · исследовательских ориентиров: '+researchCards.length+'. Матч: Q4 после 2:00; четверть: 4:30–7:20 сыгранного времени. Порог 65% сохранён.</p>'+
           '<p class="muted">Уверенные сигналы отключены: вероятности и преимущество ещё не проверены на независимых исходах. Ниже — сценарная проверка риска, а не подтверждённый шанс выигрыша. Изменения линии — обновления, а не новые рекомендации.</p>'+
           priorityCards.slice(0,3).map(x=>'<button type="button" class="priority-card" data-event-id="'+escapeHtml(x.ev.id)+'"><b>'+x.teams+'</b><span>'+escapeHtml(priorityLabel(x.signal))+'</span><small>Открыть разбор →</small></button>').join("")+
           displayedResearch.map(x=>{

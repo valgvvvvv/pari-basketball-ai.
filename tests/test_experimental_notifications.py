@@ -46,14 +46,27 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         for suffix in ('', '-wal', '-shm'):
             Path(str(self.lifecycle_path)+suffix).unlink(missing_ok=True)
 
-    def test_virtual_delivery_policy_is_quarter_only_from_four_to_eight_minutes(self):
+    def test_virtual_delivery_policy_is_quarter_only_from_4m30s_to_7m20s(self):
         row=card()
-        for elapsed in (240, 480):
+        for elapsed in (270, 440):
             row["signal"]["elapsedSeconds"]=elapsed
             self.assertTrue(signals.notification_policy_allows(row),str(elapsed))
-        for elapsed in (0, 1, 239, 481, 599, 600):
+        for elapsed in (0, 1, 240, 269, 441, 480, 599, 600):
             row=card(); row["signal"]["elapsedSeconds"]=elapsed
             self.assertFalse(signals.notification_policy_allows(row),str(elapsed))
+
+    def test_queue_delay_cannot_extend_quarter_window(self):
+        from datetime import datetime, timezone
+        row=card();row['signal']['elapsedSeconds']=439
+        row['entry_state']={'checked_at_utc':datetime.fromtimestamp(time.time()-2,timezone.utc).isoformat()}
+        self.assertTrue(signals.notification_policy_allows(row))
+        self.assertFalse(signals.notification_policy_allows(row,for_delivery=True))
+
+    def test_same_played_window_applies_to_twelve_minute_quarters(self):
+        row=card();row['origin']['period_length_seconds']=720;row['signal']['periodLengthSeconds']=720
+        for elapsed,allowed in ((269,False),(270,True),(440,True),(441,False)):
+            row['signal']['elapsedSeconds']=elapsed
+            self.assertEqual(signals.notification_policy_allows(row),allowed)
         row=card(); row["signal"].update(period=5)
         self.assertFalse(signals.notification_policy_allows(row))
         row=card(); row["origin"].update(period_count=2,period_length_seconds=1200)
@@ -111,7 +124,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(signals.STATUS["selection_diagnostics"]["confirmed_selected"], 1)
         self.assertEqual(signals.STATUS["selection_diagnostics"]["preliminary_selected"], 0)
         self.assertEqual(signals.STATUS["selection_diagnostics"]["policy"],
-                         "quarter_4_to_8_minutes_only")
+                         "quarter_4m30s_to_7m20s_only")
 
     def test_unstable_or_low_probability_is_not_selected(self):
         for value in [.64,float("nan"),True,None]:

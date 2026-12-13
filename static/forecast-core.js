@@ -102,6 +102,42 @@
         priorQuarterCount===1?"низкая · prior по одному периоду":"низкая · недостаточно истории",
       method:"Gamma-Poisson posterior predictive · Jeffreys prior"};
   }
+  function scoringMarkContext(rows,current,period){
+    const keys=['free_throws_made','two_pointers_made','three_pointers_made'],found={};
+    for(const row of rows||[]){
+      if(row.calculation_eligible!==true||Number(row.period)!==period||!keys.includes(row.metric_key))continue;
+      const pair=[row.home,row.away];
+      if(!pair.every(v=>v!=null&&v!==''&&typeof v!=='boolean'&&Number.isInteger(Number(v))&&Number(v)>=0))continue;
+      const value=pair.map(Number).join(':');
+      if(found[row.metric_key]!=null&&found[row.metric_key]!==value)return {ready:false,reason:'conflicting_scoring_marks'};
+      found[row.metric_key]=value;
+    }
+    if(!keys.every(k=>found[k]!=null))return {ready:false,reason:'period_made_shots_missing'};
+    const counts=keys.map(k=>found[k].split(':').reduce((s,v)=>s+Number(v),0));
+    const points=counts.reduce((s,n,i)=>s+n*(i+1),0),events=counts.reduce((s,n)=>s+n,0);
+    if(points!==current||!events)return {ready:false,reason:'scoring_marks_score_mismatch'};
+    // Jeffreys categorical prior retains a possible future free throw even if
+    // none has yet been made. Observations must reconcile the exact period.
+    return {ready:true,counts,events,points,marks:counts.map(n=>(n+.5)/(events+1.5)),
+      policy:'verified-period-scoring-marks-v1',calibrated:false};
+  }
+  function compoundPredictiveDistribution(posterior){
+    const marks=posterior.scoringMarks;
+    if(!Array.isArray(marks)||marks.length!==3||!marks.every(x=>Number.isFinite(x)&&x>=0)||
+       Math.abs(marks.reduce((s,x)=>s+x,0)-1)>1e-10)return null;
+    const meanMark=marks.reduce((s,p,i)=>s+p*(i+1),0),{alpha,beta,remainingMinutes:t}=posterior;
+    const q=t/(beta*meanMark+t),pmf=[Math.exp(-alpha*Math.log1p(t/(beta*meanMark)))];
+    let sum=pmf[0];const cdf=[sum];
+    if(!(sum>0))return null;
+    // Panjer recursion for a negative-binomial count with 1/2/3-point marks.
+    for(let n=1;n<20000&&(sum<1-1e-13||n<=posterior.expectedRemaining);n++){
+      let p=0;for(let j=1;j<=Math.min(3,n);j++)p+=q*(n+(alpha-1)*j)/n*marks[j-1]*pmf[n-j];
+      pmf.push(p);sum+=p;cdf.push(Math.min(1,sum));
+    }
+    if(!Number.isFinite(sum)||Math.abs(sum-1)>1e-10)return null;
+    return {pmf,at:k=>k<0?0:k>=cdf.length?1:cdf[Math.floor(k)],
+      quantile:x=>posterior.current+cdf.findIndex(p=>p>=x),tailErrorBound:Math.max(0,1-sum)};
+  }
   // Exact Gamma-Poisson predictive PMF. No normal approximation or random seed.
   // Tail truncation is checked rather than silently returning a partial distribution.
   function predictiveDistribution(posterior){
@@ -110,6 +146,7 @@
        posterior.alpha<=0||posterior.beta<=0||posterior.remainingMinutes<0)return null;
     const {alpha,beta,remainingMinutes:t}=posterior,unit=posterior.scoringUnit??1;
     if(![1,2,3].includes(unit))return null;
+    if(unit===1&&posterior.scoringMarks)return compoundPredictiveDistribution(posterior);
     const mu=alpha*t/beta,exposure=beta*unit;
     let mass=Math.exp(-alpha*Math.log1p(t/exposure)),sum=mass;
     if(!(mass>0))return null;
@@ -138,15 +175,18 @@
   function simulateQuarter(posterior,lines,seedText,n){
     const distribution=predictiveDistribution(posterior);
     if(!distribution)return null;
-    return {simulations:0,calculation:"analytic_negative_binomial",mu:posterior.expectedRemaining,
-      variance:(posterior.scoringUnit??1)*posterior.expectedRemaining+posterior.meanUncertaintyVariance,meanUncertaintyVariance:posterior.meanUncertaintyVariance,
+    const marks=(posterior.scoringUnit??1)===1?posterior.scoringMarks:null;
+    const dispersion=marks?marks.reduce((s,p,i)=>s+p*(i+1)**2,0)/marks.reduce((s,p,i)=>s+p*(i+1),0):(posterior.scoringUnit??1);
+    return {simulations:0,calculation:marks?"analytic_compound_negative_binomial":"analytic_negative_binomial",mu:posterior.expectedRemaining,
+      variance:dispersion*posterior.expectedRemaining+posterior.meanUncertaintyVariance,meanUncertaintyVariance:posterior.meanUncertaintyVariance,
       meanUncertaintySd:posterior.meanUncertaintySd,
       low80:distribution.quantile(.10),high80:distribution.quantile(.90),
       low95:distribution.quantile(.025),high95:distribution.quantile(.975),
       probabilities:(lines||[]).filter(x=>x.line!=null&&Number.isFinite(Number(x.line)))
         .map(x=>lineProbability(posterior,distribution,x)),tailErrorBound:distribution.tailErrorBound,
-      scoringUnit:posterior.scoringUnit??1,stressOnly:(posterior.scoringUnit??1)>1,
-      method:posterior.method+" · точный расчёт",distribution:(posterior.scoringUnit??1)>1?
+      scoringUnit:posterior.scoringUnit??1,scoringMarks:marks||null,stressOnly:(posterior.scoringUnit??1)>1,
+      method:posterior.method+(marks?" · распределение 1/2/3 очков":" · точный расчёт"),distribution:marks?
+        "compound negative-binomial with verified scoring marks":(posterior.scoringUnit??1)>1?
         "marked negative-binomial scoring stress":"negative-binomial predictive (Gamma-Poisson)"};
   }
   function combineQuarterDistributions(input){
@@ -170,7 +210,11 @@
     }
     families.push({family:'tempo',label:'Темп и ход матча',pmf:pool(tempo),scenarios:tempo.length});
     const history=input.historyPosterior;
-    if(history&&history.current===base.current&&history.remainingMinutes===base.remainingMinutes&&
+    if(history===base){
+      // The history posterior is already the fallback baseline. Counting it
+      // again would give the same input two family weights.
+      excluded.push('history_already_in_baseline');
+    }else if(history&&history.current===base.current&&history.remainingMinutes===base.remainingMinutes&&
        history.elapsedSeconds===base.elapsedSeconds){
       const d=predictiveDistribution(history);
       if(d)families.push({family:'history',label:'История команд',pmf:d.pmf});
@@ -321,9 +365,14 @@
     }
     const nearest=(elapsed,limit=15)=>segment.filter(r=>Math.abs(r.elapsed-elapsed)<=limit)
       .sort((a,b)=>Math.abs(a.elapsed-elapsed)-Math.abs(b.elapsed-elapsed))[0];
-    const end=segment.at(-1),mid=end&&nearest(end.elapsed-90),start=end&&nearest(end.elapsed-180),split=end&&nearest(end.elapsed-45);
+    // Use observed boundaries only. A 35–40 second sampling cadence must not
+    // require fabricated scores at exact 90-second timestamps.
+    const end=segment.at(-1),mid=end&&nearest(end.elapsed-90,30),
+      start=mid&&nearest(mid.elapsed-90,30),split=mid&&end&&nearest((mid.elapsed+end.elapsed)/2,30);
     if(!end||now-end.t>90000)return unavailable("таймер приостановлен; нет нового игрового отрезка");
-    if(segment.length<5||!start||!mid||!split)return unavailable("нужны два окна по 90 игровых секунд");
+    if(segment.length<5||!start||!mid||!split||start.elapsed>=mid.elapsed||mid.elapsed>=split.elapsed||split.elapsed>=end.elapsed||
+       mid.elapsed-start.elapsed<60||mid.elapsed-start.elapsed>120||end.elapsed-mid.elapsed<60||end.elapsed-mid.elapsed>120)
+      return unavailable("нужны два окна около 90 игровых секунд");
     const rate=(a,b)=>(b.total-a.total)*60/(b.elapsed-a.elapsed);
     const previousRate=rate(start,mid),recentRate=rate(mid,end),halfA=rate(mid,split),halfB=rate(split,end);
     const change=recentRate-previousRate,ratio=previousRate>0?recentRate/previousRate:null;
@@ -343,8 +392,9 @@
     }
     return {available:true,status,previousRate,recentRate,ratio,z,persistent,candidate,
       previousPoints:mid.total-start.total,recentPoints:end.total-mid.total,
-      windowSeconds:90,metric:possessionChange?"scoring_and_possessions":"scoring_only",possessionChange,
-      calibrated:false,policy:"disjoint-90s-marked-noise-v1"};
+      windowSeconds:90,previousWindowSeconds:mid.elapsed-start.elapsed,recentWindowSeconds:end.elapsed-mid.elapsed,
+      metric:possessionChange?"scoring_and_possessions":"scoring_only",possessionChange,
+      calibrated:false,policy:"observed-disjoint-60-120s-marked-noise-v2"};
   }
   function scoringDrought(input){
     const unknown=reason=>({available:false,reason,probabilityAdjustment:0});
@@ -432,7 +482,7 @@
       possPerMinute:rate,teams,segmentSeconds,priorSeconds,calibrated:false,predictionIncludesOvertime:false,
       method:"recent-period shot volume × pooled beta shooting conversion",policy:"possession-shotmix-beta-v1"};
   }
-  const MODEL_VERSION="regulation-research-v10-learned-pool-shadow";
+  const MODEL_VERSION="regulation-research-v11-period-marks-shadow";
   const REASONS={context:"Не подтверждены дополнительные данные для уверенного допуска",regime:"Обнаружено изменение результативности; прежний темп нестабилен",data:"Не подтверждены свежесть, счёт или таймер",window:"Вне окна отбора",preliminary:"Предварительный расчёт",
     probabilities:"Некорректное распределение",rules:"Правила рынка не подтверждены",overtime:"Прогноз основного времени несовместим с рынком с ОТ",
     prices:"Не подтверждены обе цены ТБ/ТМ",suspended:"Рынок приостановлен PARI",quote:"Линия устарела или время котировки неизвестно",
@@ -467,10 +517,10 @@
         if(badData)reasons.push("data");
         const modelInputsReady=f.requiredStatisticsReady!==false;
         if(!modelInputsReady)reasons.push('data');
-        // Match totals are eligible only in Q4; quarter totals use elapsed 4:00–8:00.
+        // Match totals are eligible only in Q4; quarter totals use elapsed 4:30–7:20.
         if(target==="match"?(periodCount!==4||period!==4):
            (target==="half"?(input.elapsedSeconds<480||input.elapsedSeconds>960):
-             (input.elapsedSeconds<240||input.elapsedSeconds>480)))reasons.push("window");
+             (input.elapsedSeconds<270||input.elapsedSeconds>440)))reasons.push("window");
         if(f.preliminary)reasons.push("preliminary");
         if(statisticsReady!==true)reasons.push("context");
         if(input.regime?.candidate)reasons.push("regime");
@@ -515,7 +565,7 @@
           status:critical?"shadow":"research",priority:false,calibrated:false,modelVersion:MODEL_VERSION,
           confidenceProbability:null,confidenceStatus:'not_independently_validated',
           dataProfile:statisticsUsed?'boxscore_checked':f.ensemble?.components?.length>1?'forecast_pool_limited_boxscore':'score_time_model',
-          statisticsUsed,analysisConfirmed,confirmations,ensemble:f.ensemble||null,
+          statisticsUsed,scoringMarksUsed:f.scoringMarksUsed===true,analysisConfirmed,confirmations,ensemble:f.ensemble||null,
           evidence:{scoreTime:!badData,statisticsAvailable:statisticsReady===true,
             statisticsUsed,missingStatistics:statisticsMissing,
             scenarios:x.robustness?.available===true&&x.robustness?.directionStable===true,
@@ -541,7 +591,7 @@
     const elapsed=length-left;
     const periodMarket=openMarkets.some(m=>m.target==='quarter'&&Number(m.period)===period);
     const matchMarket=openMarkets.some(m=>m.target==='match');
-    if((periodMarket&&elapsed>=240&&elapsed<=480)||
+    if((periodMarket&&elapsed>=270&&elapsed<=440)||
        (matchMarket&&count===4&&period===4&&elapsed>=120&&left>60))return fallback(0);
     if(left<=60)return fallback(3);
     if(periodMarket||matchMarket)return fallback(1);
@@ -617,6 +667,6 @@
       automaticPriorityEnabled:false,calibrated:false,
       reasons:Object.entries(reasons).map(([code,lines])=>({code,lines,label:REASONS[code]||code})).sort((a,b)=>b.lines-a.lines||(a.code<b.code?-1:a.code>b.code?1:0))};
   }
-  return {combineQuarterDistributions,historicalPeriodContext,scoringDrought,scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
+  return {scoringMarkContext,combineQuarterDistributions,historicalPeriodContext,scoringDrought,scoringMixtureShadow,stableLiveQueue,rankLiveMatch,compareLiveMatches,selectCalculatedDirections,possessionRemainder,detectScoringRegime,regimeSensitivity,quarterPosterior,simulateQuarter,quarterSensitivity,assessSensitivity,selectResearchCandidates,
     summarizeSignals,selectPrioritySignals,evaluateSignals,marketComparison,MODEL_VERSION};
 });
