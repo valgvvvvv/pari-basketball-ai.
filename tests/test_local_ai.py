@@ -9,6 +9,46 @@ import local_ai as ai
 
 
 class LocalAITests(unittest.TestCase):
+    def test_agreement_inside_interval_is_not_confirmation_or_extra_probability(self):
+        r={'period':2,'expected_total':39,'age_seconds':5,'prediction_interval80':[30,48],
+           'scenario_choices':[['tempo',38],['history',40]],'stale':False}
+        q=ai.direction_review(r,{'period':2,'line':40.5,'direction':'ТМ'})
+        self.assertTrue(q['agrees'])
+        self.assertEqual(q['status'],'unconfirmed')
+        self.assertIn('line_inside_prediction_interval',q['reasons'])
+        self.assertEqual(q['probability_boost'],0)
+        self.assertFalse(q['independent'])
+
+    def test_old_nonstale_flag_cannot_confirm_agreement(self):
+        q=ai.direction_review({'period':2,'expected_total':39,'age_seconds':58,'stale':False,
+            'prediction_interval80':[30,40]}, {'period':2,'line':40.5,'direction':'ТМ'})
+        self.assertIn('snapshot_not_fresh',q['reasons'])
+        text=ai.telegram_line({'signal':{'period':2,'line':40.5,'direction':'ТМ'},
+            'ai_at_send':{'status':'shadow','period':2,'line':40.5,'expected_total':39,
+                          'outlook':'under','age_seconds':58,'stale':False}})
+        self.assertNotIn('совпадает',text)
+        self.assertIn('оценка по предыдущему снимку',text)
+        now=time.time();c=ai.make_context(self.event,self.rows,self.stamp)
+        with patch.object(ai,'_INPUTS',{'one':c}),patch.object(ai,'_RESULTS',{'one':{
+            'period':2,'expected_total':39,'score':c['score'],'source_time':now-58}}):
+            self.assertTrue(ai.for_signal({'event':'one','signal':{'period':2,'line':40.5}},prioritize=False)['stale'])
+
+    def test_retargeted_line_rechecks_scenarios_and_clock(self):
+        r={'period':2,'expected_total':39,'age_seconds':5,'stale':False,
+           'prediction_interval80':[30,40],'scenario_choices':[['tempo',38],['history',42]],
+           'entry_clock_difference_seconds':40}
+        q=ai.compare_to_signal(r,{'period':2,'line':40.5,'direction':'ТМ'})['direction_review']
+        self.assertIn('scenario_disagreement',q['reasons'])
+        self.assertIn('different_clock',q['reasons'])
+
+    def test_consistent_scenarios_are_still_not_independent_or_calibrated(self):
+        q=ai.direction_review({'period':2,'expected_total':39,'age_seconds':5,'stale':False,
+            'prediction_interval80':[30,40],'scenario_choices':[['tempo',38],['history',39]]},
+            {'period':2,'line':40.5,'direction':'ТМ'})
+        self.assertEqual(q['status'],'scenario_consistent')
+        self.assertFalse(q['calibrated'])
+        self.assertEqual(q['probability_boost'],0)
+
     def test_outstanding_signal_retries_after_inference_that_did_not_reach_message(self):
         now=time.time();c=ai.make_context(self.event,self.rows,self.stamp)
         with patch.object(ai,'_INPUTS',{'one':c}),patch.object(ai,'_RESULTS',{'one':{'period':2}}),\

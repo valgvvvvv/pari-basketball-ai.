@@ -382,7 +382,8 @@ def request_batch(contexts):
         answer=validate({'expected_total':total,'outlook':'unclear','summary':'ИИ выбрал численный сценарий по доступным данным.',
                          'risks':['uncalibrated']},c)
         answer.update(analysis_mode='verified_scenario_selection',selected_scenario=family,
-                      scenario_choices=row['choices'],experience_cases_used=0)
+                      scenario_choices=row['choices'],experience_cases_used=0,
+                      prediction_interval80=row.get('interval80'))
         answers.append(answer)
     with _LOCK:
         _STATUS.update(response_mode='bounded_scenario_batch_v1',last_prompt_tokens=body.get('prompt_eval_count'),
@@ -507,7 +508,7 @@ def attach(data):
             event['local_ai_queue']=queue_info(identity)
             result=copy.deepcopy(_RESULTS.get(identity))
             if result and result.get('period')==event.get('period'):
-                result['stale']=event.get('period')!=result['period'] or event.get('score')!=result['score'] or time.time()-result['source_time']>90
+                result['stale']=event.get('period')!=result['period'] or event.get('score')!=result['score'] or time.time()-result['source_time']>FRESH_CONTEXT_AGE
                 event['local_ai_review']=result
             else:event.pop('local_ai_review',None)
 
@@ -548,7 +549,7 @@ def review(identity):
         if not result or (context and result.get('period')!=context['period']):return {'status':'pending' if context else 'insufficient_data','reason':_BLOCKERS.get(str(identity)),'queue':queue_info(identity),'service':status()}
         result['age_seconds']=round(time.time()-result['source_time'],1)
         result['outcome_memory']=experience.status()
-        result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score'] or result['age_seconds']>90
+        result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score'] or result['age_seconds']>FRESH_CONTEXT_AGE
         return result
 
 
@@ -582,7 +583,41 @@ def compare_to_signal(result,signal):
         r['original_line']=r.get('line');r['original_outlook']=r.get('outlook');r['comparison_retargeted']=True
     r['line']=signal['line']
     r['outlook']='over' if r['expected_total']>r['line'] else 'under' if r['expected_total']<r['line'] else 'unclear'
+    r['direction_review']=direction_review(r,signal)
     return r
+
+
+def direction_review(result, signal):
+    """Assess a hypothesis, never turn correlated agreement into extra odds."""
+    reasons=[]
+    age=result.get('age_seconds')
+    if not _finite(age) and _finite(result.get('source_time')):
+        reference=result.get('generated_at')
+        age=(reference if _finite(reference) else time.time())-result['source_time']
+    if result.get('stale') or not _finite(age) or age<0 or age>FRESH_CONTEXT_AGE:
+        reasons.append('snapshot_not_fresh')
+    if result.get('period')!=signal.get('period'):reasons.append('different_period')
+    if result.get('line') is not None and result['line']!=signal.get('line'):reasons.append('different_line')
+    if _finite(result.get('entry_clock_difference_seconds')) and result['entry_clock_difference_seconds']>2:
+        reasons.append('different_clock')
+    center=result.get('expected_total');line=signal.get('line')
+    if not _finite(center) or not _finite(line):
+        return {'status':'not_comparable','reasons':reasons+['numeric_missing'],
+                'independent':False,'probability_boost':0,'calibrated':False}
+    side='over' if center>line else 'under' if center<line else 'unclear'
+    main={'ТБ':'over','ТМ':'under'}.get(signal.get('direction'))
+    choices=result.get('scenario_choices')or[]
+    projections=[x[1] for x in choices if isinstance(x,list) and len(x)==2 and _finite(x[1])]
+    if projections and any((v-line)*(center-line)<=0 for v in projections):reasons.append('scenario_disagreement')
+    interval=result.get('prediction_interval80')
+    if not (isinstance(interval,list) and len(interval)==2 and all(_finite(v)for v in interval) and interval[0]<=interval[1]):
+        reasons.append('uncertainty_missing')
+    elif interval[0]<=line<=interval[1]:reasons.append('line_inside_prediction_interval')
+    if side=='unclear':reasons.append('center_equals_line')
+    return {'status':'unconfirmed' if reasons else 'scenario_consistent', 'reasons':reasons,
+            'agrees':side==main if side!='unclear' and main else None,
+            'edge_points':round(abs(center-line),2),'independent':False,
+            'probability_boost':0,'calibrated':False}
 
 
 def for_signal(card,prioritize=True):
@@ -595,7 +630,13 @@ def for_signal(card,prioritize=True):
         if not result or result.get('period')!=signal.get('period') or not 0<=time.time()-result['source_time']<=MAX_CONTEXT_AGE:
             return {'status':'pending'}
         result['age_seconds']=round(time.time()-result['source_time'],1)
-        result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score'] or result['age_seconds']>90
+        result['stale']=not context or context['period']!=result['period'] or context['score']!=result['score'] or result['age_seconds']>FRESH_CONTEXT_AGE
+        length=signal.get('periodLengthSeconds');elapsed=signal.get('elapsedSeconds')
+        if all(_finite(v)for v in (length,elapsed,result.get('remaining_seconds'))):
+            result['entry_clock_difference_seconds']=abs(length-elapsed-result['remaining_seconds'])
+        entry=card.get('entry_state')or{}
+        if entry.get('score') is not None and result.get('score')!=entry['score']:
+            result['stale']=True
         result=compare_to_signal(result,signal)
         if prioritize and not result['stale'] and result.get('outlook') in ('over','under'):
             clear_signal_priority(identity)
@@ -611,15 +652,18 @@ def telegram_line(payload, settled=False):
     label='🤖 ИИ'+(' — получен позже' if payload.get('ai_followup') else '')
     target=('тайм ' if signal.get('target')=='half' else 'Q')+str(r.get('period'))
     line=str(r.get('line','—'));center=r.get('expected_total')
+    quality=direction_review(r,signal)
     text=f'{label}: {target} · {side} {line}'
     if _finite(center):text+=f' · ориентир {center:.1f} оч.'
     if r.get('analysis_mode')=='verified_scenario_selection':text+=' · ИИ выбрал расчётный сценарий'
     if r.get('comparison_retargeted'):text+=' · ориентир сопоставлен с линией сигнала'
-    if r.get('stale'):
+    if 'snapshot_not_fresh' in quality['reasons']:
         text+=' · оценка по предыдущему снимку'
         if _finite(r.get('age_seconds')):text+=f" ({r['age_seconds']:.0f} с на момент отправки)"
-    if not r.get('stale') and r.get('line')==signal.get('line') and side in ('ТБ','ТМ'):
+    if 'snapshot_not_fresh' not in quality['reasons'] and r.get('line')==signal.get('line') and side in ('ТБ','ТМ'):
         text+=' · '+('совпадает' if side==signal.get('direction') else 'расходится')+' с основным'
+        if quality['status']=='unconfirmed':text+=' · подтверждение не пройдено'
+        else:text+=' · сценарии согласованы, точность не подтверждена'
     elif r.get('line')!=signal.get('line'):text+=' · другая линия, прямое сравнение некорректно'
     try:
         from datetime import timezone, timedelta

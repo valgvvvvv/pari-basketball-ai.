@@ -160,6 +160,22 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_upstream_502_is_not_mislabeled_as_bot_configuration(self):
+        self.assertEqual(signals.TelegramAPIError(502,'upstream private text').kind,'upstream_unavailable')
+
+    async def test_timeout_records_safe_health_reason_and_preserves_retry(self):
+        client=Mock(is_closed=False)
+        client.post=AsyncMock(side_effect=httpx.ReadTimeout('secret-token-bearing-url'))
+        with patch.dict(os.environ,{'SIGNAL_BOT_TOKEN':'never-print-this'}),\
+             patch.object(signals,'_TELEGRAM_CLIENT',client),\
+             patch.object(signals,'_TELEGRAM_LOOP',asyncio.get_running_loop()),\
+             patch.object(signals,'_TELEGRAM_RETRY_UNTIL',0),patch.object(signals,'STATUS',{}):
+            with self.assertRaises(signals.TelegramTransportError)as error:
+                await signals.telegram('sendMessage',text='test')
+            self.assertEqual(error.exception.kind,'read_timeout')
+            self.assertNotIn('secret',str(error.exception))
+            self.assertEqual(signals.STATUS['telegram_transport']['reason'],'read_timeout')
+
     async def test_error_reason_is_actionable_without_echoing_secret_text(self):
         error=signals.TelegramAPIError(400,'Bad Request: message to edit not found private-secret')
         self.assertEqual(error.kind,'message_not_found')

@@ -384,9 +384,10 @@ def save_ai_followup(row,event):
     if (not all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in (source,generated,remaining)) or
             remaining<=0 or not -local_ai.MAX_CONTEXT_AGE<=source-row['sent_at']<=120 or
             not row['sent_at']<=generated<=row['sent_at']+180 or now_ts()-source>local_ai.MAX_CONTEXT_AGE):return False
+    r={**r,'age_seconds':round(max(0,now_ts()-source),1)}
+    if r['age_seconds']>local_ai.FRESH_CONTEXT_AGE or source<row['sent_at']-local_ai.FRESH_CONTEXT_AGE:
+        r['stale']=True
     r=local_ai.compare_to_signal(r,s)
-    if source<row['sent_at']-45:
-        r['stale']=True;r['age_seconds']=round(max(0,now_ts()-source),1)
     if r.get('outlook')not in ('over','under'):return False
     updated={**p,'ai_followup':r}
     db=connect()

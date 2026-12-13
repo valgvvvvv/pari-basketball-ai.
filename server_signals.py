@@ -22,7 +22,7 @@ STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempd
 INTERVAL_SECONDS = 5
 QUARTER_SIGNAL_START_SECONDS = 270
 QUARTER_SIGNAL_END_SECONDS = 440
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-13-ai-ack-v20',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-13-agreement-health-v21',
           'ai_delivery_tracking_started_at':time.time(),
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
@@ -95,11 +95,18 @@ class TelegramAPIError(RuntimeError):
     def __init__(self,code,description):
         value=str(description or '').lower()
         self.code=code
-        self.kind=next((kind for phrase,kind in (
+        self.kind='upstream_unavailable' if isinstance(code,int) and code>=500 else next((kind for phrase,kind in (
             ('message to edit not found','message_not_found'),('message can\'t be edited','message_not_editable'),
             ('message cannot be edited','message_not_editable'),('chat not found','chat_not_found'),
             ('bot was blocked','bot_blocked'),('message is too long','text_too_long')) if phrase in value),'unknown_rejection')
         super().__init__(f'Telegram API rejected request ({code}: {self.kind})')
+
+
+class TelegramTransportError(RuntimeError):
+    """Useful error category without a token-bearing URL or raw exception."""
+    def __init__(self,kind):
+        self.kind=kind
+        super().__init__('Telegram connection failed: '+kind)
 
 
 async def close_transport():
@@ -429,13 +436,25 @@ async def telegram(method, **payload):
         if not data.get('ok'):
             if method == 'editMessageText' and 'message is not modified' in str(data.get('description', '')).lower():
                 return {'unchanged': True}
-            raise TelegramAPIError(data.get('error_code',response.status_code),data.get('description'))
+            error=TelegramAPIError(data.get('error_code',response.status_code),data.get('description'))
+            STATUS['telegram_transport']={'state':'unavailable' if error.kind=='upstream_unavailable' else 'rejected',
+                'reason':error.kind,'http_status':response.status_code,
+                'failed_at_utc':datetime.now(timezone.utc).isoformat()}
+            raise error
+        STATUS['telegram_transport']={'state':'connected','last_success_at_utc':datetime.now(timezone.utc).isoformat()}
         return data['result']
     except (TelegramRetryAfter,TelegramAPIError):
         raise
-    except Exception:
+    except Exception as exc:
         # Never include an HTTP exception or a token-bearing request URL.
-        raise RuntimeError('Telegram API unavailable') from None
+        kind=('connect_timeout' if isinstance(exc,httpx.ConnectTimeout) else
+              'read_timeout' if isinstance(exc,httpx.ReadTimeout) else
+              'pool_timeout' if isinstance(exc,httpx.PoolTimeout) else
+              'connect_error' if isinstance(exc,httpx.ConnectError) else
+              'protocol_error' if isinstance(exc,httpx.RemoteProtocolError) else 'transport_error')
+        STATUS['telegram_transport']={'state':'unavailable','reason':kind,
+            'failed_at_utc':datetime.now(timezone.utc).isoformat()}
+        raise TelegramTransportError(kind) from None
 
 
 async def say(text):
@@ -587,7 +606,8 @@ async def deliver(cards, current_only=False):
                 except Exception as exc:
                     RETRY_AT[key] = time.time() + (exc.retry_after if isinstance(exc, TelegramRetryAfter) else 3)
                     decision['state'] = 'failed_retrying'
-                    failures.append({'event': str(card['event']), 'target': card['signal']['target']})
+                    failures.append({'event': str(card['event']), 'target': card['signal']['target'],
+                                     'reason':exc.kind if isinstance(exc,(TelegramTransportError,TelegramAPIError)) else type(exc).__name__})
                     try:
                         audit_delivery(card, 'failed')
                     except Exception:
