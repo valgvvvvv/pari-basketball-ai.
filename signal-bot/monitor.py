@@ -145,7 +145,9 @@ def commands(tg, config, store, status):
     offset = int(store.get('offset', '0'))
     for update in tg.call('getUpdates', offset=offset, timeout=0, allowed_updates=['message']):
         msg = update.get('message', {})
-        if str(msg.get('chat', {}).get('id')) == str(config['chat_id']):
+        owner=str(config['chat_id']);chat=msg.get('chat')or{};sender=msg.get('from')or{}
+        if (owner.isdigit() and int(owner)>0 and chat.get('type')=='private' and
+                str(chat.get('id'))==owner and str(sender.get('id'))==owner and sender.get('is_bot') is not True):
             cmd = msg.get('text', '').split('@')[0].strip()
             if cmd in ('/start', '/resume'):
                 store.put('paused', '0')

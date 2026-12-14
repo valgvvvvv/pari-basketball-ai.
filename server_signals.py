@@ -154,7 +154,16 @@ async def close_transport():
 def enabled():
     return (os.environ.get('SIGNAL_SERVER_ENABLED') == '1' and
             bool(os.environ.get('SIGNAL_BOT_TOKEN')) and
-            os.environ.get('SIGNAL_CHAT_ID', '').lstrip('-').isdigit())
+            os.environ.get('SIGNAL_CHAT_ID', '').isdigit() and
+            int(os.environ['SIGNAL_CHAT_ID'])>0)
+
+
+def owner_message(message):
+    owner=os.environ.get('SIGNAL_CHAT_ID','')
+    chat=message.get('chat')or{};sender=message.get('from')or{}
+    return (owner.isdigit() and int(owner)>0 and chat.get('type')=='private' and
+            str(chat.get('id'))==owner and str(sender.get('id'))==owner and
+            sender.get('is_bot') is not True)
 
 
 def experimental_enabled():
@@ -450,6 +459,8 @@ def audit_delivery(card, state, message_id=None):
 
 async def telegram(method, **payload):
     global _TELEGRAM_CLIENT, _TELEGRAM_LOOP, _TELEGRAM_RETRY_UNTIL
+    if 'chat_id' in payload and str(payload['chat_id'])!=os.environ.get('SIGNAL_CHAT_ID'):
+        raise ValueError('Telegram destination is not the owner')
     if _TELEGRAM_RETRY_UNTIL > time.time():
         raise TelegramRetryAfter(_TELEGRAM_RETRY_UNTIL-time.time())
     if method!='getMe' and (_TELEGRAM_PROBING or _TELEGRAM_NETWORK_RETRY_UNTIL>time.time()):
@@ -1080,7 +1091,7 @@ async def commands_once():
             updates = await telegram('getUpdates', offset=int(get(db, 'offset', '0')), timeout=0, allowed_updates=['message'])
             for update in updates:
                 msg = update.get('message', {})
-                if str(msg.get('chat', {}).get('id')) == os.environ['SIGNAL_CHAT_ID']:
+                if owner_message(msg):
                     command = msg.get('text', '').strip().split('@')[0]
                     if command in ('/start', '/resume'):
                         put(db, 'paused', '0')

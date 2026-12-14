@@ -338,7 +338,7 @@ class ExperimentalNotifications(unittest.IsolatedAsyncioTestCase):
 
     async def test_test_command_is_owner_only_and_clears_recovered_errors(self):
         updates=[{"update_id":1,"message":{"chat":{"id":999},"text":"/test"}},
-                 {"update_id":2,"message":{"chat":{"id":123},"text":"/test"}}]
+                 {"update_id":2,"message":{"chat":{"id":123,"type":"private"},"from":{"id":123},"text":"/test"}}]
         signals.STATUS["command_error"]="previous failure"
         with patch.object(signals,"telegram",AsyncMock(return_value=updates)),patch.object(signals,"say",AsyncMock()) as send:
             await signals.commands_once()

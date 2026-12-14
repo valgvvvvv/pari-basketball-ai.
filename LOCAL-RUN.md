@@ -13,3 +13,7 @@ Keep the PC on, connected to the internet, and awake for continuous operation. L
 After tested changes, save a checkpoint, restart the exact local process, verify `/api/version`, `/api/signals/status` and live data, and only then acknowledge a finished audit with `local_control.py ack --generation N --commit VERIFIED_COMMIT --report REPORT_PATH`. The service validates the running commit and batch generation.
 
 Cloud Render is suspended. Its old scheduled wake/check workflow must remain disabled while the local bot owns delivery. Do not run two servers with the same Telegram bot credentials.
+
+## Частный Telegram-бот
+
+SIGNAL_CHAT_ID задаёт положительный числовой ID владельца. Команды принимаются только в личном чате: и chat.id, и from.id должны совпадать с владельцем. Группы, другие пользователи и отправители-боты игнорируются. Отправки в посторонний chat_id блокируются до сетевого запроса. Видимость профиля Telegram в поиске этим не меняется.

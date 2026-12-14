@@ -62,7 +62,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.store.get('offset'), '3')
 
     def test_owner_can_pause(self):
-        self.tg.updates = [{'update_id': 3, 'message': {'chat': {'id': 1}, 'text': '/pause'}}]
+        self.tg.updates = [{'update_id': 3, 'message': {'chat': {'id': 1,'type':'private'},'from':{'id':1}, 'text': '/pause'}}]
         commands(self.tg, {'chat_id': 1}, self.store, 'ok')
         self.assertEqual(self.store.get('paused'), '1')
 

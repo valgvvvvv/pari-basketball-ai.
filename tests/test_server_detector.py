@@ -237,3 +237,19 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         with closing(server_signals.connection()) as db:
             self.assertNotEqual(server_signals.get(db, 'paused'), '1')
         self.say.assert_not_awaited()
+
+    async def test_private_owner_can_pause_but_groups_and_other_senders_cannot(self):
+        owner={'chat':{'id':123,'type':'private'},'from':{'id':123,'is_bot':False},'text':'/pause'}
+        for change in ({'chat':{'id':123,'type':'group'}},{'from':{'id':999}},
+                       {'from':{'id':123,'is_bot':True}},{'from':{}}):
+            self.assertFalse(server_signals.owner_message({**owner,**change}))
+        self.assertTrue(server_signals.owner_message(owner))
+        with patch.object(server_signals,'telegram',new=AsyncMock(return_value=[{'update_id':5,'message':owner}])):
+            await server_signals.commands_once()
+        self.say.assert_awaited_once()
+
+    async def test_transport_refuses_non_owner_before_network(self):
+        with patch.object(server_signals.httpx,'AsyncClient')as client:
+            with self.assertRaisesRegex(ValueError,'not the owner'):
+                await server_signals.telegram('sendMessage',chat_id=999,text='private')
+            client.assert_not_called()
