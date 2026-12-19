@@ -22,7 +22,7 @@ STATE_PATH = Path(os.environ.get('SIGNAL_STATE_PATH', str(Path(tempfile.gettempd
 INTERVAL_SECONDS = 5
 QUARTER_SIGNAL_START_SECONDS = 270
 QUARTER_SIGNAL_END_SECONDS = 440
-STATUS = {'mode': 'server', 'delivery_version': '2026-12-13-agreement-health-v21',
+STATUS = {'mode': 'server', 'delivery_version': '2026-12-19-push-priority-v22',
           'ai_delivery_tracking_started_at':time.time(),
           'interval_seconds': INTERVAL_SECONDS, 'checked_at_utc': None,
           'cards': [], 'error': None, 'sent': 0, 'commands_checked_at_utc': None}
@@ -549,6 +549,14 @@ async def deliver(cards, current_only=False):
             # batch. Refresh it in memory after a successful registration instead
             # of reopening and rereading SQLite for every Telegram card.
             records = await asyncio.to_thread(lifecycle.rows)
+            if current_only:
+                # Take the latest snapshot after lock and receipt waits.
+                latest = {key_for(item): item for item in cards}
+                latest.update(PENDING)
+                cards = list(latest.values())
+            if len(cards) > 1:
+                known = {exposure_key(row['payload']) for row in records}
+                cards = sorted(cards, key=lambda item: exposure_key(item) in known)
             for card in cards:
                 if not notification_policy_allows(card,for_delivery=True):
                     signal = card.get('signal') or {}
@@ -859,15 +867,23 @@ def queue_notifications(data, result=None):
     })
     # Refresh the queue atomically. Disappeared/replaced lines are not retried
     # from an old snapshot, and Telegram latency cannot delay the next fetch.
-    PENDING.clear()
-    queued_at = time.time()
-    PENDING.update({key_for(card): {**card, 'queued_at': queued_at} for card in notifications})
+    refresh_pending(notifications)
     # Priority belongs to a genuinely new Telegram message, determined by
     # durable exposure receipts in deliver(), not every refreshed quote here.
     for key in list(RETRY_AT):
         if key not in PENDING:
             RETRY_AT.pop(key, None)
     WAKE.set()
+
+
+def refresh_pending(notifications):
+    now = time.time()
+    fresh = {}
+    for card in notifications:
+        key = key_for(card)
+        fresh[key] = {**card, 'queued_at': PENDING.get(key, {}).get('queued_at', now)}
+    PENDING.clear()
+    PENDING.update(fresh)
 
 
 async def delivery_loop():
@@ -880,7 +896,10 @@ async def delivery_loop():
         WAKE.clear()
         try:
             if not await recover_transport():continue
-            await deliver(list(PENDING.values()), current_only=True)
+            now = time.time()
+            if PENDING and _TELEGRAM_RETRY_UNTIL <= now and any(
+                    RETRY_AT.get(key, 0) <= now for key in PENDING):
+                await deliver(list(PENDING.values()), current_only=True)
         except Exception as exc:
             STATUS['delivery_error'] = type(exc).__name__
         else:
@@ -932,6 +951,15 @@ async def results_once(check_finals=True):
         return 0 if changed and any(row['payload'].get('ai_followup') for row in group) else 1 if changed else 2
     # New AI/result content precedes best-effort verification of old acknowledged edits.
     for message_id in sorted(grouped,key=edit_priority):
+        # Skip acknowledged history before taking the shared send lock.
+        # Changed groups are still re-read under lock before every edit.
+        snapshot = grouped[message_id]
+        digest = lifecycle.edit_hash(lifecycle.group_text(snapshot))
+        verified_key = (os.environ.get('SIGNAL_LIFECYCLE_PATH', ''), message_id, digest)
+        if all(r.get('edited_hash') == digest for r in snapshot) and (
+                not any(r.get('result') for r in snapshot)
+                or verified_key in _TELEGRAM_TEXT_VERIFIED or forced_verification_budget <= 0):
+            continue
         async with RESULT_LOCK:
             # A delivery may have appended a new line while finals were loading.
             # Re-read under the edit lock so a result update cannot erase it.
