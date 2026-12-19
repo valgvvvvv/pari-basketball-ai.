@@ -168,6 +168,30 @@ class FastDeliveryTests(unittest.IsolatedAsyncioTestCase):
         await signals.deliver([next_quarter])
         self.assertEqual(signals.say.await_count,2)
 
+    async def test_new_push_precedes_quote_in_same_batch(self):
+        signals.say.side_effect = [{'message_id':42}, {'message_id':43}]
+        await signals.deliver([self.card])
+        quote = {**self.card, 'forecast_id':'quote', 'signal':{**self.card['signal'], 'line':41.5}}
+        new = {**self.card, 'event':'other', 'forecast_id':'second'}
+        async def edit(*args, **kwargs):
+            self.assertEqual(signals.say.await_count, 2)
+        with patch.object(signals, 'telegram', AsyncMock(side_effect=edit)) as changed:
+            await signals.deliver([quote, new])
+            changed.assert_awaited_once()
+            self.assertFalse(signals.STATUS['delivery_failures'])
+
+    def test_queue_age_survives_refresh_until_withdrawal(self):
+        with patch.object(signals, 'PENDING', {}), patch.object(signals.time, 'time', return_value=10) as clock:
+            signals.refresh_pending([self.card])
+            clock.return_value = 15
+            signals.refresh_pending([{**self.card, 'forecast_id':'fresh'}])
+            key = signals.key_for(self.card)
+            self.assertEqual(signals.PENDING[key]['queued_at'], 10)
+            self.assertEqual(signals.PENDING[key]['forecast_id'], 'fresh')
+            signals.refresh_pending([])
+            signals.refresh_pending([self.card])
+            self.assertEqual(signals.PENDING[key]['queued_at'], 15)
+
     async def test_receipt_keeps_entry_snapshot_and_review(self):
         self.card['entry_state']={'score':[40,39],'clock':'05:00','learning':{'model_version':'frozen-v1'}}
         self.card['delivery_review']={'available':True,'allow':True,'policy':'test-only'}
